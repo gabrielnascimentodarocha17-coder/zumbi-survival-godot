@@ -62,7 +62,7 @@ jobs:
       - name: Apontar SDK no Godot
         run: |
           mkdir -p ~/.config/godot
-          printf '; Engine configuration file.\n\n[export]\n\nandroid/android_sdk_path="%s"\n' "$ANDROID_HOME" > ~/.config/godot/editor_settings-4.7.tres
+          printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\n\nexport/android/android_sdk_path = "%s"\nexport/android/java_sdk_path = "%s"\n' "$ANDROID_HOME" "$JAVA_HOME" > ~/.config/godot/editor_settings-4.7.tres
           cat ~/.config/godot/editor_settings-4.7.tres
 
       - name: Install Android build template
@@ -74,6 +74,7 @@ jobs:
           test -n "$TEMPLATE_ZIP"
           mkdir -p android/build
           unzip -q -o "$TEMPLATE_ZIP" -d android/build
+          echo "${GODOT_VERSION}.stable" > android/.build_version
           touch android/build/.gdignore
           test -f android/build/build.gradle
           ls android/build | head
@@ -81,7 +82,7 @@ jobs:
       - name: Export APK debug
         run: |
           mkdir -p build
-          godot --headless --path . --export-release "Android Debug" build/zumbi-survival-debug.apk
+          godot --headless --path . --export-debug "Android Debug" build/zumbi-survival-debug.apk
           ls -lh build/
 
       - name: Upload APK
