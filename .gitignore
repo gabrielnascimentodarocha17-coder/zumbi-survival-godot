@@ -1,0 +1,18 @@
+# Godot 4.7.2 — Sobrevivência Zumbi
+# Cache do editor (regenerado no import)
+.godot/
+
+# Template de build Android (regenerado na CI com --install-android-build-template)
+android/
+
+# Gradle / builds locais
+.gradle-home/
+build/
+*.apk
+*.aab
+*.keystore
+
+# Sistema
+.DS_Store
+Thumbs.db
+*~
