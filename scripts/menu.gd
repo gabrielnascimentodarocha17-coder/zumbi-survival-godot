@@ -30,6 +30,13 @@ var _loading_label: Label
 var _click: AudioStreamPlayer
 var _music: AudioStreamPlayer
 var _navigating := false
+## Cena do jogo pre-carregada em thread (ver _on_play_pressed).
+var _game_packed: PackedScene = null
+var _fade_started := false
+## Tempo esperando o pre-carregamento; acima de 2 s, desiste dele e
+## troca de cena pelo caminho sincrono (fallback).
+var _load_wait := 0.0
+var _use_sync_fallback := false
 
 func _ready() -> void:
 	settings = UserSettings.current()
@@ -46,6 +53,31 @@ func _process(delta: float) -> void:
 	var r := 24.0
 	_cam.global_position = Vector3(cos(_angle) * r, 13.5 + sin(_angle * 0.7) * 1.5, sin(_angle) * r)
 	_cam.look_at(Vector3(0, 2.0, 0), Vector3.UP)
+	# Espera o pre-carregamento da cena do jogo terminar (ver
+	# _on_play_pressed): enquanto carrega, o menu continua visivel
+	# com "Carregando..." -- nada de tela preta durante o load.
+	if _navigating and _game_packed == null and not _fade_started:
+		_load_wait += delta
+		var status := ResourceLoader.load_threaded_get_status(GAME_SCENE)
+		if status == ResourceLoader.THREAD_LOAD_LOADED:
+			_game_packed = ResourceLoader.load_threaded_get(GAME_SCENE)
+			_fade_started = true
+			var tw := create_tween()
+			tw.tween_property(_fade, "modulate:a", 1.0, 0.25)
+			tw.tween_callback(_go_game)
+		elif status == ResourceLoader.THREAD_LOAD_FAILED or status == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE or _load_wait > 2.0:
+			# Fallback sincrono: o load em thread falhou ou nao
+			# terminou em 2 s. Acontece com --fixed-fps nos testes
+			# headless (o loop principal gira a 100% de CPU e mata de
+			# fome a thread de load: status fica 1 para sempre);
+			# no celular o preload normal termina antes dos 2 s.
+			# O load() sincrono funciona mesmo com o request em
+			# thread pendente (verificado: 77 ms).
+			_use_sync_fallback = true
+			_fade_started = true
+			var tw2 := create_tween()
+			tw2.tween_property(_fade, "modulate:a", 1.0, 0.25)
+			tw2.tween_callback(_go_game)
 
 # ---------------------------------------------------------------- fundo 3D
 
@@ -436,18 +468,32 @@ func _fade_in() -> void:
 	var tw := create_tween()
 	tw.tween_property(_fade, "modulate:a", 0.0, 0.6)
 
+## 1.0.3: o preto de ~2 s na transicao vinha do
+## change_scene_to_file sincrono: carregar game.tscn + os GLBs dos
+## personagens (~40 MB, que o menu nao usa) + instanciar o mapa
+## travava o loop principal enquanto a tela ficava no ultimo quadro
+## (preto). Agora a cena e pre-carregada em thread com
+## load_threaded_request: o menu continua visivel com "Carregando..."
+## durante o load e a troca so acontece quando esta pronta, com um
+## fade curto (0,25 s). O risquinho branco na borda esquerda do video
+## do Gabriel NAO e do jogo: ele aparece na MESMA posicao (x~2,
+## y~120-174) nos videos da 1.0.0, 1.0.1 e 1.0.2, inclusive nos
+## quadros em que o jogo esta em preto puro -- e artefato da gravacao
+## dele (risco/reflexo na tela ou overlay do gravador). No Xvfb os
+## quadros pretos da transicao sao (0,0,0) em toda a tela.
 func _on_play_pressed() -> void:
 	if _navigating:
 		return
 	_navigating = true
 	_play_click()
 	_loading_label.visible = true
-	var tw := create_tween()
-	tw.tween_property(_fade, "modulate:a", 1.0, 0.45)
-	tw.tween_callback(_go_game)
+	ResourceLoader.load_threaded_request(GAME_SCENE)
 
 func _go_game() -> void:
-	get_tree().change_scene_to_file(GAME_SCENE)
+	if _game_packed != null and not _use_sync_fallback:
+		get_tree().change_scene_to_packed(_game_packed)
+	else:
+		get_tree().change_scene_to_file(GAME_SCENE)
 
 func _on_how_pressed() -> void:
 	_play_click()

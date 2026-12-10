@@ -218,7 +218,7 @@ func set_zombie_count(count: int) -> void:
 ## assentar) — o jogador só vê preto -> jogo, nunca um quadro vazio.
 func fade_in() -> void:
 	var tw := create_tween()
-	tw.tween_property(_fade, "modulate:a", 0.0, 0.45)
+	tw.tween_property(_fade, "modulate:a", 0.0, 0.30)
 
 func refresh_placeholder_banner() -> void:
 	placeholder_banner.visible = CharacterFactory.using_placeholder

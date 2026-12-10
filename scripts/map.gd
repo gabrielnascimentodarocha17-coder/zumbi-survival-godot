@@ -4,7 +4,14 @@ extends Node3D
 ## Tudo com StaticBody3D + colisão: jogador e zumbis não atravessam
 ## paredes/carros nem saem do mapa.
 ##
-## Versão 1.0.2 — cenário detalhado:
+## Versão 1.0.3 — polimento:
+## - Personagens v3 (braços corrigidos no Blender: jogador com braços
+##   ao lado do corpo, zumbis com braços para frente — ver
+##   ~/workspace/zumbi-work/arms103/).
+## - Carros v2 (rodas com sulco, caixa de roda, vidros com reflexo,
+##   faróis com emissão, ferrugem mais fina).
+## - Chão preenchido: 90 props (capim, arbusto, sucata, pneus) via
+##   MultiMesh — ver _build_ground_props().
 ## - Carros: 4 GLBs (sedã verde-água, hatch vermelho, picape azul,
 ##   sedã bege batido) com textura PBR 512 px e colisão do tamanho real
 ##   de cada carro (sedãs 4,56 m, hatch 4,06 m, picape 4,76 m).
@@ -22,6 +29,7 @@ const MAP_HALF := 40.0
 const WALL_THICK := 0.4
 const TEX_SCENERY := "res://textures/scenery/"
 const TEX_VEHICLES := "res://textures/vehicles/"
+const TEX_GROUND := "res://textures/ground_props/"
 ## Altura da colisão do poste caído (topo). O poste visual tem 0,32 m
 ## de diâmetro e a caixa antiga (topo 0,43 m) deixava o jogador subir
 ## por cima dele no celular (vídeo 45 s, ~35 s): ver _fallen_pole.
@@ -44,6 +52,12 @@ var _tops_concrete: Array[Transform3D] = []
 var _frames: Array[Transform3D] = []
 var _piles: Array[Transform3D] = []
 var _collapsed: Array[Transform3D] = []
+## Props de chão (1.0.3): arbusto seco, capim, sucata e pneus — ver
+## _build_ground_props(). 90 instâncias via MultiMesh (+4 draw calls).
+var _bushes: Array[Transform3D] = []
+var _grass: Array[Transform3D] = []
+var _scraps: Array[Transform3D] = []
+var _tires: Array[Transform3D] = []
 
 func _ready() -> void:
 	_make_materials()
@@ -55,6 +69,7 @@ func _ready() -> void:
 	_build_fallen_poles()
 	_build_fences()
 	_build_rubble()
+	_build_ground_props()
 	_build_scenery_pieces()
 
 func _mat(color: Color, roughness: float = 0.9) -> StandardMaterial3D:
@@ -124,6 +139,17 @@ func _make_materials() -> void:
 		TEX_SCENERY + "brick_dark_normal.png", TEX_SCENERY + "brick_dark_orm.png")
 	_mats["rubble"] = _pbr(TEX_SCENERY + "rubble_albedo.jpg",
 		TEX_SCENERY + "rubble_normal.png", TEX_SCENERY + "rubble_orm.png")
+	# Props de chão (1.0.3): texturas PBR procedurais 512 px. O capim
+	# é feito de planos sem espessura: o material compartilhado precisa
+	# de cull desligado, senão metade das lâminas some dependendo do
+	# ângulo (o arbusto usa o mesmo material; cull off não o prejudica).
+	_mats["dry_straw"] = _pbr(TEX_GROUND + "dry_straw_albedo.png",
+		TEX_GROUND + "dry_straw_normal.png", TEX_GROUND + "dry_straw_orm.png")
+	_mats["dry_straw"].cull_mode = BaseMaterial3D.CULL_DISABLED
+	_mats["rust"] = _pbr(TEX_GROUND + "rust_albedo.png",
+		TEX_GROUND + "rust_normal.png", TEX_GROUND + "rust_orm.png")
+	_mats["rubber"] = _pbr(TEX_GROUND + "rubber_albedo.png",
+		TEX_GROUND + "rubber_normal.png", TEX_GROUND + "rubber_orm.png")
 	_mats["wood_dead"] = _mat(Color(0.36, 0.29, 0.2))
 	_mats["trunk"] = _mat(Color(0.28, 0.22, 0.16))
 
@@ -558,3 +584,172 @@ func _build_rubble() -> void:
 		var pos := spot + Vector3(rng.randf_range(-0.5, 0.5), 0, rng.randf_range(-0.5, 0.5))
 		_piles.append(Transform3D(Basis(Vector3.UP, rot).scaled(Vector3(s, s, s)), pos))
 		_collision_box(self, Vector3(1.0 * s, 0.4, 1.0 * s), pos + Vector3(0, 0.2, 0), rot)
+
+# ---------------------------------------------------------------- props de chão (1.0.3)
+
+## Zonas de exclusão dos props (tudo em metros, x/z — medido no mapa):
+## ruas, ruínas (+1,5 m), carros, árvores, postes, entulho, cercas,
+## spawns e o limite do mapa. Ver README em
+## ~/workspace/zumbi-assets-staging/ground-props/README.md.
+const _GROUND_RUINS := [
+	Vector4(-33.5, -20.0, -18.5, -8.0),   # R1 (-26,-14)
+	Vector4(17.5, -31.5, 30.5, -20.5),   # R2 (24,-26)
+	Vector4(-31.0, 12.5, -17.0, 23.5),   # R3 (-24,18)
+	Vector4(20.0, 9.5, 32.0, 22.5),     # R4 (26,16)
+	Vector4(-13.5, -37.0, -2.5, -27.0),  # R5 (-8,-32)
+]
+const _GROUND_CARS := [
+	[Vector2(-6, 0.5), 3.0], [Vector2(10, 2.5), 3.0],
+	[Vector2(2, -24), 3.0], [Vector2(-20, 6), 3.0],
+]
+const _GROUND_TREES := [
+	[Vector2(-14, -8), 1.5], [Vector2(14, 10), 1.5], [Vector2(-34, 8), 1.5],
+	[Vector2(8, 28), 1.5], [Vector2(34, -10), 1.5], [Vector2(-8, 34), 1.5],
+]
+const _GROUND_POLES := [
+	[Vector2(-16, 4.5), 4.0], [Vector2(18, -4), 4.0], [Vector2(6, 28), 4.0],
+]
+const _GROUND_RUBBLE := [
+	[Vector2(-4, 12), 2.0], [Vector2(16, -8), 2.0], [Vector2(-30, -2), 2.0],
+	[Vector2(6, -14), 2.0], [Vector2(30, 6), 2.0], [Vector2(-16, 28), 2.0],
+	[Vector2(12, 34), 2.0], [Vector2(-36, -28), 2.0], [Vector2(36, 24), 2.0],
+	[Vector2(0, -36), 2.0],
+]
+const _GROUND_SPAWNS := [
+	[Vector2(-33, -30), 4.0], [Vector2(33, -30), 4.0], [Vector2(-33, 30), 4.0],
+	[Vector2(33, 30), 4.0], [Vector2(0, -34), 4.0], [Vector2(0, 34), 4.0],
+	[Vector2(0, 0), 5.0],
+]
+## Cercas: [início, direção, comprimento] — raio 1,5 m ao longo do trecho.
+const _GROUND_FENCES := [
+	[Vector2(-38, 12), Vector2(1, 0), 8.0],
+	[Vector2(-12, 20), Vector2(0, 1), 10.0],
+	[Vector2(10, -34), Vector2(1, 0), 10.0],
+]
+## Manchas de mato morto: metade do capim cresce perto delas.
+const _GROUND_GRASS_PATCHES := [Vector2(-32, 8), Vector2(14, 30), Vector2(34, -28)]
+
+## true se o ponto cai numa zona de exclusão (rua, ruína, carro,
+## árvore, poste, entulho, cerca, spawn) ou fora do limite ±38 m.
+func _prop_blocked(p: Vector2) -> bool:
+	if absf(p.x) > 38.0 or absf(p.y) > 38.0:
+		return true
+	if absf(p.y) < 5.5 or absf(p.x) < 5.5:
+		return true
+	if absf(p.y + 24.0) < 4.0 or absf(p.x - 24.0) < 4.0:
+		return true
+	for r in _GROUND_RUINS:
+		if p.x >= r.x and p.x <= r.z and p.y >= r.y and p.y <= r.w:
+			return true
+	for zone in _GROUND_CARS + _GROUND_TREES + _GROUND_POLES + _GROUND_RUBBLE + _GROUND_SPAWNS:
+		if p.distance_to(zone[0]) < zone[1]:
+			return true
+	for f in _GROUND_FENCES:
+		var a: Vector2 = f[0]
+		var b: Vector2 = f[0] + f[1] * f[2]
+		if _point_segment_dist(p, a, b) < 1.5:
+			return true
+	return false
+
+func _point_segment_dist(p: Vector2, a: Vector2, b: Vector2) -> float:
+	var ab := b - a
+	var t := clampf((p - a).dot(ab) / ab.length_squared(), 0.0, 1.0)
+	return p.distance_to(a + ab * t)
+
+## Tenta achar um ponto livre para um prop. near_bias: probabilidade
+## de sortear perto de um dos patches (capim); 0 = campo aberto.
+## Devolve Vector2.INF se não achar em 300 tentativas.
+func _try_place_prop(rng: RandomNumberGenerator, placed_same: Array[Vector2],
+		placed_collision: Array[Vector2], min_dist: float, is_collision: bool,
+		near_patches: Array, near_bias: float) -> Vector2:
+	for _attempt in 300:
+		var p := Vector2.ZERO
+		if not near_patches.is_empty() and rng.randf() < near_bias:
+			var c: Vector2 = near_patches[rng.randi_range(0, near_patches.size() - 1)]
+			var a := rng.randf_range(0, TAU)
+			var r := rng.randf_range(0, 6.0)
+			p = c + Vector2(cos(a), sin(a)) * r
+		else:
+			p = Vector2(rng.randf_range(-38, 38), rng.randf_range(-38, 38))
+		if _prop_blocked(p):
+			continue
+		var ok := true
+		for q in placed_same:
+			if p.distance_to(q) < min_dist:
+				ok = false
+				break
+		if not ok:
+			continue
+		if is_collision:
+			# Sucata e pneus não podem formar parede: 4 m entre si.
+			for q in placed_collision:
+				if p.distance_to(q) < 4.0:
+					ok = false
+					break
+			if not ok:
+				continue
+		return p
+	return Vector2.INF
+
+## Preenche o chão vazio do meio do mapa: 90 instâncias (24 arbustos +
+## 48 tufos de capim + 10 sucatas + 8 pilhas de pneus) via MultiMesh
+## (+4 draw calls). Seed fixa 2026: o mapa é igual em toda run.
+## Colisão baixa só na sucata e no pneu (o jogador contorna, não sobe
+## por cima — mesma lição do poste caído); arbusto e capim o jogador
+## atravessa.
+func _build_ground_props() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 2026
+	var placed_grass: Array[Vector2] = []
+	var placed_bush: Array[Vector2] = []
+	var placed_scrap: Array[Vector2] = []
+	var placed_tire: Array[Vector2] = []
+	var placed_collision: Array[Vector2] = []
+	# Capim: 48 (metade perto das manchas de mato morto).
+	for _i in 48:
+		var p := _try_place_prop(rng, placed_grass, placed_collision, 3.0, false, _GROUND_GRASS_PATCHES, 0.5)
+		if p == Vector2.INF:
+			continue
+		placed_grass.append(p)
+		var s := rng.randf_range(0.8, 1.3)
+		var rot := rng.randf_range(0, TAU)
+		_grass.append(Transform3D(Basis(Vector3.UP, rot).scaled(Vector3(s, s, s)), Vector3(p.x, 0, p.y)))
+	# Arbusto seco: 24.
+	for _i in 24:
+		var p := _try_place_prop(rng, placed_bush, placed_collision, 5.0, false, [], 0.0)
+		if p == Vector2.INF:
+			continue
+		placed_bush.append(p)
+		var s := rng.randf_range(0.8, 1.3)
+		var rot := rng.randf_range(0, TAU)
+		_bushes.append(Transform3D(Basis(Vector3.UP, rot).scaled(Vector3(s, s, s)), Vector3(p.x, 0, p.y)))
+	# Sucata: 10, com colisão baixa 1,0x0,4x1,0 m. 8 m entre sucatas,
+	# 4 m de qualquer outro prop com colisão.
+	for _i in 10:
+		var p := _try_place_prop(rng, placed_scrap, placed_collision, 8.0, true, [], 0.0)
+		if p == Vector2.INF:
+			continue
+		placed_scrap.append(p)
+		placed_collision.append(p)
+		var s := rng.randf_range(0.9, 1.2)
+		var rot := rng.randf_range(0, TAU)
+		_scraps.append(Transform3D(Basis(Vector3.UP, rot).scaled(Vector3(s, s, s)), Vector3(p.x, 0, p.y)))
+		_collision_box(self, Vector3(1.0, 0.4, 1.0), Vector3(p.x, 0.2, p.y), rot)
+	# Pneus: 8, com colisão baixa 1,5x0,5x1,0 m. 8 m entre pneus,
+	# 4 m de qualquer outro prop com colisão.
+	for _i in 8:
+		var p := _try_place_prop(rng, placed_tire, placed_collision, 8.0, true, [], 0.0)
+		if p == Vector2.INF:
+			continue
+		placed_tire.append(p)
+		placed_collision.append(p)
+		var s := rng.randf_range(0.9, 1.1)
+		var rot := rng.randf_range(0, TAU)
+		_tires.append(Transform3D(Basis(Vector3.UP, rot).scaled(Vector3(s, s, s)), Vector3(p.x, 0, p.y)))
+		_collision_box(self, Vector3(1.5, 0.5, 1.0), Vector3(p.x, 0.25, p.y), rot)
+	print("GROUND_PROPS capim=%d arbusto=%d sucata=%d pneus=%d colisoes=%d" % [
+		_grass.size(), _bushes.size(), _scraps.size(), _tires.size(), placed_collision.size()])
+	_multimesh(_glb_mesh("res://models/scenery/grass_tuft.glb"), _grass, _mats["dry_straw"])
+	_multimesh(_glb_mesh("res://models/scenery/dry_bush.glb"), _bushes, _mats["dry_straw"])
+	_multimesh(_glb_mesh("res://models/scenery/scrap_pile.glb"), _scraps, _mats["rust"])
+	_multimesh(_glb_mesh("res://models/scenery/tire_stack.glb"), _tires, _mats["rubber"])

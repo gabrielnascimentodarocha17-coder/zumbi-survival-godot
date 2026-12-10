@@ -137,16 +137,23 @@ func _process(_delta: float) -> bool:
 				_phase = 8
 				_frames = 0
 		8:
-			if _frames >= 45:
-				_check("Jogar entra no jogo (transição com fade)", current_scene != null and current_scene.name == "Game",
-					"current_scene=%s" % ("" if current_scene == null else current_scene.name))
-				if current_scene == null or current_scene.name != "Game":
-					_finish()
-					return true
+			# 1.0.3: a transicao agora e assincrona (pre-carrega a cena
+			# do jogo em thread e so troca quando esta pronta; com
+			# --fixed-fps o load em thread morre de fome e o menu usa
+			# o fallback sincrono apos 2 s). Espera ate 300 frames
+			# (5 s de tempo de jogo) em vez de um prazo fixo de 45.
+			if current_scene != null and current_scene.name == "Game":
+				_check("Jogar entra no jogo (transição com fade)", true,
+					"current_scene=Game após %d frames (preload/fallback)" % _frames)
 				var hud: Hud = current_scene.get_node("HUD")
 				hud.pause_button.emit_signal("pressed")
 				_phase = 9
 				_frames = 0
+			elif _frames >= 300:
+				_check("Jogar entra no jogo (transição com fade)", false,
+					"current_scene=%s após 300 frames" % ("" if current_scene == null else current_scene.name))
+				_finish()
+				return true
 		9:
 			if _frames >= 3:
 				var hud: Hud = current_scene.get_node("HUD")
