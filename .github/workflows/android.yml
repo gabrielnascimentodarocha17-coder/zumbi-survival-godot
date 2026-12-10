@@ -66,7 +66,17 @@ jobs:
           cat ~/.config/godot/editor_settings-4.7.tres
 
       - name: Install Android build template
-        run: godot --headless --path . --install-android-build-template
+        # godot --install-android-build-template hangs headless in 4.7.2
+        # (prints the banner and idles forever, locally and in CI), so
+        # extract android_source.zip manually - same tree Godot creates.
+        run: |
+          TEMPLATE_ZIP=$(find ~/.local/share/godot/export_templates/4.7.2.stable -name android_source.zip | head -n 1)
+          test -n "$TEMPLATE_ZIP"
+          mkdir -p android/build
+          unzip -q -o "$TEMPLATE_ZIP" -d android/build
+          touch android/build/.gdignore
+          test -f android/build/build.gradle
+          ls android/build | head
 
       - name: Export APK debug
         run: |
