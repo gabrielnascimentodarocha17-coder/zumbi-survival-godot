@@ -50,7 +50,7 @@ jobs:
           java-version: "17"
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
 
       - name: Install Android SDK 36 + NDK 29
         # O template Godot 4.7.2 exige compileSdk 36 / build-tools 36.1.0 / NDK 29
