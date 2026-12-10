@@ -1,0 +1,82 @@
+# Build APK Android — Sobrevivência Zumbi (Godot 4.7.2)
+# Roda os testes headless da Fase 1 + menu e exporta o APK debug.
+# Dispara só em push na main e manualmente, para não gastar minutos à toa.
+name: Android (Godot)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      GODOT_VERSION: 4.7.2
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download Godot
+        run: |
+          wget -q https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip
+          unzip -q Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip
+          chmod +x Godot_v${GODOT_VERSION}-stable_linux.x86_64
+          sudo mv Godot_v${GODOT_VERSION}-stable_linux.x86_64 /usr/local/bin/godot
+          godot --version
+
+      - name: Download export templates
+        run: |
+          wget -q https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_export_templates.tpz
+          mkdir -p ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable
+          unzip -q -o Godot_v${GODOT_VERSION}-stable_export_templates.tpz -d ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable
+          mv ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable/templates/* ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable/
+          rmdir ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable/templates
+          ls ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable/ | head
+
+      - name: Import project
+        run: godot --headless --path . --import
+
+      - name: Testes Fase 1
+        run: godot --headless --fixed-fps 60 --path . -s tools/test_fase1.gd
+
+      - name: Testes menu
+        run: godot --headless --fixed-fps 60 --path . -s tools/test_menu.gd
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK 36 + NDK 29
+        # O template Godot 4.7.2 exige compileSdk 36 / build-tools 36.1.0 / NDK 29
+        run: |
+          yes | sdkmanager --licenses
+          sdkmanager "platforms;android-36" "build-tools;36.1.0" "ndk;29.0.14206865" "platform-tools"
+          sdkmanager --list_installed | grep -E "android-36|36.1.0|29.0.14206865"
+
+      - name: Apontar SDK no Godot
+        run: |
+          mkdir -p ~/.config/godot
+          printf '; Engine configuration file.\n\n[export]\n\nandroid/android_sdk_path="%s"\n' "$ANDROID_HOME" > ~/.config/godot/editor_settings-4.7.tres
+          cat ~/.config/godot/editor_settings-4.7.tres
+
+      - name: Install Android build template
+        run: godot --headless --path . --install-android-build-template
+
+      - name: Export APK debug
+        run: |
+          mkdir -p build
+          godot --headless --path . --export-release "Android Debug" build/zumbi-survival-debug.apk
+          ls -lh build/
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: zumbi-survival-debug-apk
+          path: build/zumbi-survival-debug.apk
+          if-no-files-found: error
