@@ -63,10 +63,21 @@ func _process(_delta: float) -> bool:
 		2:
 			if _frames >= 30:
 				var cam: Camera3D = _game.get_node("CameraRig/Camera3D")
-				var want: Vector3 = _player.global_position + Vector3(12, 16, 12)
+				var want: Vector3 = _player.global_position + Vector3(4.8, 6.4, 4.8)
 				var err := cam.global_position.distance_to(want)
 				_check("câmera segue o jogador", err < 2.0,
 					"erro=%.2f m (cam=%s alvo=%s)" % [err, str(cam.global_position), str(want)])
+				var rig: Node3D = _game.get_node("CameraRig")
+				var cam_dist: float = (rig.get("offset") as Vector3).length()
+				_check("câmera próxima (jogador ~2,5x maior na tela)", cam_dist > 8.0 and cam_dist < 11.0,
+					"distância=%.2f m (antes 23,3 m)" % cam_dist)
+				var env: Environment = _game.get_node("WorldEnvironment").environment
+				_check("névoa leve (densidade reduzida)", env.fog_density <= 0.004,
+					"fog_density=%.4f (antes 0,008)" % env.fog_density)
+				var clear := RenderingServer.get_default_clear_color()
+				_check("cor de fundo é preta (sem quadro marrom na transição)",
+					clear.r < 0.01 and clear.g < 0.01 and clear.b < 0.01,
+					"clear_color=%s (antes marrom 0,23/0,18/0,15)" % str(clear))
 				_phase = 3
 				_frames = 0
 				_zombie = _game.zombies[0]

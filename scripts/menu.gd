@@ -26,6 +26,7 @@ var tag_label: Label
 var _cam: Camera3D
 var _angle := 0.6
 var _fade: ColorRect
+var _loading_label: Label
 var _click: AudioStreamPlayer
 var _music: AudioStreamPlayer
 var _navigating := false
@@ -261,6 +262,22 @@ func _build_ui() -> void:
 	_fade.modulate.a = 1.0
 	root.add_child(_fade)
 
+	# --- "Carregando..." sobre o fade (só aparece ao apertar JOGAR) ---
+	_loading_label = Label.new()
+	_loading_label.text = "Carregando..."
+	_loading_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_loading_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_loading_label.set_anchors_preset(Control.PRESET_CENTER)
+	_loading_label.position = Vector2(-200, -30)
+	_loading_label.size = Vector2(400, 60)
+	_loading_label.add_theme_font_size_override("font_size", 34)
+	_loading_label.add_theme_color_override("font_color", Color(1, 0.62, 0.2))
+	_loading_label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.9))
+	_loading_label.add_theme_constant_override("shadow_offset_x", 2)
+	_loading_label.add_theme_constant_override("shadow_offset_y", 2)
+	_loading_label.visible = false
+	root.add_child(_loading_label)
+
 func _modal_root(parent: Control) -> Control:
 	var m := Control.new()
 	m.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -424,6 +441,7 @@ func _on_play_pressed() -> void:
 		return
 	_navigating = true
 	_play_click()
+	_loading_label.visible = true
 	var tw := create_tween()
 	tw.tween_property(_fade, "modulate:a", 1.0, 0.45)
 	tw.tween_callback(_go_game)

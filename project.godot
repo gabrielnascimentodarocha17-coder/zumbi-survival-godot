@@ -56,4 +56,4 @@ common/physics_ticks_per_second=60
 renderer/rendering_method="mobile"
 renderer/rendering_method.mobile="mobile"
 textures/vram_compression/import_etc2_astc=true
-environment/defaults/default_clear_color=Color(0.23, 0.18, 0.15, 1)
+environment/defaults/default_clear_color=Color(0, 0, 0, 1)

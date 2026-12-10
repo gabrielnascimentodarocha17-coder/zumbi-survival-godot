@@ -152,12 +152,12 @@ func _build() -> void:
 	pvbox.add_child(to_menu)
 	add_child(pause_panel)
 
-	# --- Fade para troca de cena ---
+	# --- Fade para troca de cena (começa preto: a cena abre com fade-in) ---
 	_fade = ColorRect.new()
 	_fade.color = Color(0, 0, 0, 1)
 	_fade.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_fade.modulate.a = 0.0
+	_fade.modulate.a = 1.0
 	add_child(_fade)
 
 	# --- Tela de morte ---
@@ -212,6 +212,13 @@ func set_health(value: int, _max_value: int) -> void:
 
 func set_zombie_count(count: int) -> void:
 	zombie_label.text = "Zumbis: %d" % count
+
+## Fade-in de abertura: a cena do jogo nasce preta e revela o mapa.
+## Cobre qualquer quadro inicial (ex.: o 1º frame antes da câmera
+## assentar) — o jogador só vê preto -> jogo, nunca um quadro vazio.
+func fade_in() -> void:
+	var tw := create_tween()
+	tw.tween_property(_fade, "modulate:a", 0.0, 0.45)
 
 func refresh_placeholder_banner() -> void:
 	placeholder_banner.visible = CharacterFactory.using_placeholder

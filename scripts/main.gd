@@ -18,6 +18,7 @@ func _ready() -> void:
 	camera_rig = $CameraRig
 	camera_rig.target = player
 	camera_rig.snap_to_target()
+	hud.fade_in()
 	player.health_changed.connect(hud.set_health)
 	player.died.connect(_on_player_died)
 	hud.restart_requested.connect(_on_restart_requested)

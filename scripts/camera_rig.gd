@@ -3,7 +3,7 @@ extends Node3D
 ## Rig de câmera isométrica: offset fixo, olha sempre o jogador,
 ## segue com lerp suave. NUNCA gira com o toque.
 
-@export var offset := Vector3(12.0, 16.0, 12.0)
+@export var offset := Vector3(4.8, 6.4, 4.8)
 @export var follow_speed := 5.0
 
 var target: Node3D = null
