@@ -39,6 +39,7 @@ func _ready() -> void:
 	hud.craft_menu_requested.connect(_on_craft_menu_requested)
 	hud.craft_requested.connect(try_craft)
 	hud.attack_requested.connect(try_attack)
+	hud.jump_requested.connect(try_jump)
 	player.weapon_changed.connect(_on_weapon_changed)
 	player.torch_burned_out.connect(_on_torch_burned_out)
 	player.attack_hit.connect(_on_attack_hit)
@@ -70,6 +71,9 @@ func _spawn_items() -> void:
 	items = spawner.spawn_all(self, $Map, player)
 
 func _process(_delta: float) -> void:
+	## Fase 3 (1.2.0) — câmera em terceira pessoa: o jogador anda
+	## para onde a câmera olha (joystick relativo à câmera).
+	player.camera_yaw = camera_rig.yaw
 	if not player.dead:
 		player.move_input = joystick.output
 	## Fase 2 — armas: zumbis mortos somem da cena ~2 s depois de
@@ -157,6 +161,15 @@ func try_attack() -> bool:
 		hud.play_swing()
 		return true
 	return false
+
+
+## Fase 3 — pulo: botão PULAR do HUD. Morto não pula; no ar não há
+## pulo duplo (player.try_jump decide). Sem som próprio (não há
+## asset de pulo; nada sintetizado fingido).
+func try_jump() -> bool:
+	if player.dead:
+		return false
+	return player.try_jump()
 
 
 func _on_weapon_changed() -> void:

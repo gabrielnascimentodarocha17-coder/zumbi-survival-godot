@@ -25,6 +25,14 @@ var tag_label: Label
 
 var _cam: Camera3D
 var _angle := 0.6
+## Fase 3 (1.2.0) — menu em terceira pessoa: o jogador parado no
+## meio do mapa, com a câmera orbitando por trás dele (5,5 m, pitch
+## 16°), como no jogo. Antes a câmera orbitava a 24 m de altura
+## olhando o mapa de cima (fundo isométrico).
+var _showcase: Node3D = null
+const MENU_CAM_DISTANCE := 5.5
+const MENU_CAM_PITCH_DEG := 16.0
+const MENU_PIVOT_HEIGHT := 1.6
 var _fade: ColorRect
 var _loading_label: Label
 var _click: AudioStreamPlayer
@@ -42,17 +50,39 @@ func _ready() -> void:
 	settings = UserSettings.current()
 	settings.apply()
 	_cam = $Camera3D
+	_build_showcase_player()
 	_build_dust()
 	_build_audio()
 	_build_ui()
 	_fade_in()
 
+## Jogador parado no centro do mapa (o mesmo modelo do jogo, em Idle)
+## para a câmera do menu orbitar por trás dele, em terceira pessoa.
+func _build_showcase_player() -> void:
+	_showcase = CharacterFactory.build_character("player")
+	_showcase.name = "ShowcasePlayer"
+	_showcase.position = Vector3(0, 0, 0)
+	add_child(_showcase)
+	var anim := CharacterFactory.find_anim_player(_showcase)
+	if anim != null:
+		for anim_name in anim.get_animation_list():
+			if "idle" in anim_name.to_lower():
+				anim.get_animation(anim_name).loop_mode = Animation.LOOP_LINEAR
+				anim.play(anim_name)
+				break
+
 func _process(delta: float) -> void:
-	# Passeio lento da câmera ao redor das ruínas.
+	# Órbita lenta em terceira pessoa por trás do jogador parado:
+	# a câmera gira ao redor dele (5,5 m, pitch 16°), mostrando as
+	# ruínas ao fundo por cima do ombro dele — a mesma visão do jogo.
 	_angle += delta * 0.05
-	var r := 24.0
-	_cam.global_position = Vector3(cos(_angle) * r, 13.5 + sin(_angle * 0.7) * 1.5, sin(_angle) * r)
-	_cam.look_at(Vector3(0, 2.0, 0), Vector3.UP)
+	var pivot := Vector3(0, MENU_PIVOT_HEIGHT, 0)
+	if _showcase != null:
+		pivot = _showcase.global_position + Vector3(0, MENU_PIVOT_HEIGHT, 0)
+	var p := deg_to_rad(MENU_CAM_PITCH_DEG)
+	var back := Vector3(sin(_angle), 0.0, cos(_angle))
+	_cam.global_position = pivot + back * (cos(p) * MENU_CAM_DISTANCE) + Vector3(0, sin(p) * MENU_CAM_DISTANCE, 0)
+	_cam.look_at(pivot, Vector3.UP)
 	# Espera o pre-carregamento da cena do jogo terminar (ver
 	# _on_play_pressed): enquanto carrega, o menu continua visivel
 	# com "Carregando..." -- nada de tela preta durante o load.
@@ -344,7 +374,7 @@ func _build_how_panel(root: Control) -> void:
 	var lines: Array[String] = [
 		"OBJETIVO — Sobreviva aos zumbis o máximo que conseguir. Eles não param de vir.",
 		"MOVER — Toque e arraste na METADE ESQUERDA da tela. O joystick aparece onde o seu dedo toca.",
-		"CÂMERA — Ela segue você sozinha. Nunca gira com o toque.",
+		"CÂMERA — Arraste na METADE DIREITA da tela para girar a visão. O joystick move você para onde a câmera olha.",
 		"ZUMBIS — Eles perseguem você. Se encostarem, você perde vida. Sem vida, vira comida.",
 		"PAUSA — Toque no botão II no canto superior direito durante o jogo.",
 	]

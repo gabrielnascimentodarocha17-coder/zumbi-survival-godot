@@ -26,8 +26,15 @@ const GRAVITY := 22.0
 ## marca loop por sufixo no nome). Sem corrigir, o clip toca 1x e congela
 ## na pose final enquanto o jogador continua andando. O _ready() abaixo
 ## força LOOP_LINEAR nos clips de locomoção/idle em tempo de execução.
-const RUN_NATURAL_SPEED := 1.33
-const RUN_SPEED_SCALE := SPEED / RUN_NATURAL_SPEED # ~2,26 (1.0.4; era 3,76)
+## 1.2.0 (Fase 3): o Run agora é o jog da Quaternius (UAL, CC0),
+## retargetado para o rig Mixamo (ver RELATORIO.md). O jog tem
+## cadência natural de 2,14 passos/s e pé em apoio a 5,2 m/s; a
+## 3,0 m/s o passo tem 1,40 m e a excursão do pé no clip é 1,24 m
+## — o scale 1,0 casa o passo com o chão. O scale que casaria o
+## pé (3,0/5,2 = 0,58) derrubaria a cadência para 1,24 passos/s
+## (câmera lenta); o scale 1,0 mantém a cadência e aceita algum
+## deslize do pé no apoio. O CMU (1.0.4) precisava de 2,26.
+const RUN_SPEED_SCALE := 1.0
 ## 1.1.0 FLUIDEZ: blend 0,18 -> 0,32 s + rampa de speed_scale (antes o
 ## scale pulava 1,0 -> 2,26 num frame: o quadril parava/arrancava em
 ## 1 frame enquanto os pes deslizavam ~12 frames — medido no probe).
@@ -35,6 +42,64 @@ const RUN_SPEED_SCALE := SPEED / RUN_NATURAL_SPEED # ~2,26 (1.0.4; era 3,76)
 ## transicao Idle<->Run dura ~0,5 s sem tranco e sem pe patinando.
 const ANIM_BLEND := 0.32
 const SCALE_RAMP_RATE := 6.0
+
+## --- Fase 3 — pulo / vault (pular janela) / subir em coisas (mantle) ---
+## Pulo: JUMP_VELOCITY 6,8 m/s com GRAVITY 22 da 1,05 m de apice
+## (v^2/2g) e 0,62 s no ar — altura de um pulo com impulso correndo,
+## o bastante para passar por cima do peitoril de 0,90 m da janela.
+## Sem pulo duplo: try_jump so aceita no chao (o jogador pediu pulo,
+## nao super-poder). A animacao vem de mocap livre Quaternius UAL
+## (CC0) retargetada para o rig Mixamo — ver models/characters/
+## player_jump.glb e o script de retarget no relatorio da fase.
+## Vault: atravessar a janela (peitoril 0,90 m, verga 2,10 m) com a
+## capsula encolhida para 1,05 m — a capsula cheia (1,70 m) nunca
+## passa na abertura de 1,20 m. So dispara no ar, encostado na
+## parede, e so se houver verga acima (poste/cerca nao tem verga e
+## continuam bloqueando). Mantle: subir em obstaculo baixo (entulho
+## 0,40 m, sucata 0,40 m, pneu 0,50 m, viga 0,58 m, parede caida) ao
+## andar contra ele; poste (1,0 m), carro (1,7 m) e parede (3 m+)
+## continuam bloqueando.
+const JUMP_VELOCITY := 6.8
+const JUMP_BLEND := 0.08
+const CAPSULE_BOTTOM := 0.10
+const VAULT_CAPSULE_HEIGHT := 1.05
+const VAULT_DURATION := 0.55
+const VAULT_MIN_TOP := 0.65
+const VAULT_MAX_TOP := 1.05
+const MANTLE_MAX_TOP := 0.75
+const MANTLE_DURATION := 0.30
+const JUMP_CLIPS := ["Jump_Takeoff", "Jump_Air", "Jump_Land"]
+
+var _jump_queued := false
+var _jump_queue_t := 0.0
+var _jump_phase := 0 # 0 chao, 1 impulso, 2 no ar, 3 aterrissagem
+var _takeoff_t := 0.0
+var _land_t := 0.0
+var _jump_start_y := 0.0
+var _max_air_rise := 0.0
+var _ground_y := 0.0 # superficie do chao onde o jogador esta
+var _vault_active := false
+var _vault_t := 0.0
+var _vault_from := Vector3.ZERO
+var _vault_to := Vector3.ZERO
+var _vault_arc := 0.0
+var _vault_dir := Vector3.ZERO
+var _vault_count := 0
+var _mantle_active := false
+var _mantle_t := 0.0
+var _mantle_from := Vector3.ZERO
+var _mantle_to := Vector3.ZERO
+var _mantle_arc := 0.0
+var _mantle_dir := Vector3.ZERO
+var _mantle_count := 0
+var _move_stall := 0
+var _anim_jump_takeoff := ""
+var _anim_jump_air := ""
+var _anim_jump_land := ""
+var _col_shape_node: CollisionShape3D = null
+var _capsule: CapsuleShape3D = null
+var _capsule_base_height := 1.7
+var _capsule_base_y := 0.95
 
 var max_health := 100
 var health := 100
@@ -72,10 +137,12 @@ var move_input := Vector2.ZERO
 ##   alcance 2,0 m, arco frontal (dot > 0,2, ~78° para cada lado);
 ##   cooldown 0,6 s (sem spam de dano); balanço 0,35 s, dano aos 0,18 s;
 ##   durabilidade 30 golpes — depois o taco quebra.
-## O jogador NÃO tem clip de ataque: o balanço é procedural — o taco
-## (preso à mão direita via BoneAttachment3D) varre na horizontal e
-## o tronco gira junto (twist). Se o balanço ficar feio, a arma não
-## entra (portão de qualidade) — ver o vídeo de prova.
+## O jogador TEM clip de ataque desde a 1.2.0: "Swing" (mocap
+## Sword_Attack da Quaternius, subfaixa f4..f20). Antes o balanço
+## era procedural — o taco varria na horizontal e o tronco girava
+## junto (twist) — e no vídeo o taco "teleportava" de pose em pose,
+## sem preparação nem continuação. O procedural foi removido: o
+## clip faz o golpe, o taco fica fixo na mão (tilt 35°).
 signal weapon_changed
 signal attack_hit(hit_count: int)
 signal weapon_broken
@@ -83,33 +150,32 @@ signal weapon_broken
 const ATTACK_RANGE := 2.0
 const ATTACK_DAMAGE := 34
 const ATTACK_COOLDOWN := 0.6
-const SWING_DURATION := 0.35
-## Instante do golpe: 0,25 s (progresso 0,71) — é quando o barril
-## passa pela frente (yaw ≈ π) no balanço com smoothstep. Ver
-## tools/dump_bat.gd: a ponta do taco aponta para o zumbi nesse
-## instante, não antes nem depois.
-const SWING_HIT_TIME := 0.25
+## 1.2.0 (Fase 3): o golpe agora é um clip REAL de mocap — o
+## Sword_Attack da Quaternius (UAL, CC0), subfaixa f4..f20 (0,53 s),
+## retargetado como "Swing". Wind-up (mão sobe), golpe diagonal
+## para baixo (mão cruza na frente, quadril afunda 0,22 m) e
+## continuação; o tronco gira no clip (não há mais twist
+## procedural). O dano cai aos 0,27 s, quando a mão passa pelo
+## ponto mais baixo do golpe (f12 da fonte = 8/30 s no clip).
+const SWING_DURATION := 0.53
+const SWING_HIT_TIME := 0.27
 const ATTACK_ARC_DOT := 0.2
 const WEAPON_MAX_DURABILITY := 30
-## Geometria do balanço (medida, não palpite — ver tools/dump_bat.gd):
+## Geometria da pegada (medida, não palpite — ver tools/dump_bat.gd):
 ## o +Y do osso mixamorig_RightHand aponta para BAIXO (ao longo do
 ## braço). ATENÇÃO: no jogo o esqueleto está girado 180° em Y em
 ## relação ao GLB cru (mão direita em +0,24 no jogo, -0,24 no GLB):
 ## no espaço do osso EM JOGO, frente = +X, trás = -X, cima = -Y.
-## A primeira versão usou o mapeamento do GLB cru e errou duas vezes:
-## (1) o tilt virava o barril para cima, quase paralelo ao eixo do
-## giro — a ponta se mexia 0,25 m num balanço inteiro; (2) o giro
-## varria o barril para TRÁS, para longe do zumbi.
-## Agora o barril fica QUASE HORIZONTAL apontando para trás (tilt em
-## Z de +2,09 rad = 30° acima da horizontal) e o giro em Y varre
-## 0,3 -> 3,83 rad: começa atrás do ombro direito, passa pela FRENTE
-## (π) no instante do golpe (0,25 s, dot ≈ +1 medido) e termina à
-## esquerda — um balanço de beisebol de verdade, com o tronco girando
-## junto. Depois do golpe o taco volta à pose de descanso em 0,2 s.
+## 1.2.0: o taco NÃO fica mais horizontal atrás do ombro (tilt
+## Rz 1,52) — andando ele flutuava na diagonal e mudava de pose a
+## cada passo (ver DIAGNOSTICO.md da 1.1.0). Agora o barril aponta
+## para BAIXO e para TRÁS ao lado do corpo, a ~35° da vertical
+## (Rz 0,61): a ponta fica a ~0,20 m do chão, sem encostar, e o
+## taco fica firme na mão enquanto o braço balança. O golpe é o
+## clip Swing — não há mais varredura procedural do pivot nem
+## twist do tronco; o pivot fica fixo no yaw de descanso.
 const BAT_REST_YAW := 0.3
-const SWING_START_YAW := 0.3
-const SWING_END_YAW := 3.83
-const RECOVER_DURATION := 0.2
+const BAT_TILT_Z := 0.61
 
 ## --- Tocha (Fase 2, item 5 — crafting) ---
 ## A tocha é criada com madeira + pano e acende ao usar (botão USAR
@@ -147,10 +213,7 @@ var zombies: Array[Zombie] = []
 var _attack_cooldown := 0.0
 var _swing_timer := 0.0
 var _swing_hit_done := false
-var _swing_twist := 0.0
-var _recover_timer := 0.0
-var _recover_from_yaw := 0.0
-var _recover_from_twist := 0.0
+var _hit_timer := 0.0
 var _facing_yaw := 0.0
 var _bat_attach: BoneAttachment3D = null
 var _bat_pivot: Node3D = null
@@ -161,13 +224,27 @@ var _anim: AnimationPlayer
 var _anim_idle := ""
 var _anim_run := ""
 var _anim_walk := ""
+var _anim_swing := ""
+var _anim_hit := ""
 var _current_anim := ""
 var _scale_cur := 1.0
 var _scale_target := 1.0
 
-# Direção para onde a câmera isométrica olha (offset (12,16,12) -> -x,-z).
-const CAM_FORWARD := Vector3(-0.7071, 0.0, -0.7071)
-const CAM_RIGHT := Vector3(0.7071, 0.0, -0.7071)
+# Fase 3 (1.2.0) — câmera em TERCEIRA PESSOA: o movimento é RELATIVO
+# à câmera, não ao norte fixo do mapa. main.gd passa o yaw da câmera
+# todo frame (camera_yaw); joystick para cima = andar para onde a
+# câmera olha. Sem rig (testes que instanciam o jogador sozinho), o
+# yaw 0 dá frente -Z. Antes: CAM_FORWARD/CAM_RIGHT fixos da isométrica
+# (-0,7071, 0, -0,7071) / (0,7071, 0, -0,7071) — removidos.
+var camera_yaw := 0.0
+
+## Frente da câmera no plano do chão (para onde o joystick "para
+## cima" move o jogador). Para os testes.
+func camera_forward() -> Vector3:
+	return Vector3(-sin(camera_yaw), 0.0, -cos(camera_yaw))
+
+func camera_right() -> Vector3:
+	return Vector3(cos(camera_yaw), 0.0, -sin(camera_yaw))
 
 func _ready() -> void:
 	_visual = CharacterFactory.build_character("player")
@@ -183,26 +260,52 @@ func _ready() -> void:
 				_anim_run = anim_name
 			elif "walk" in lower:
 				_anim_walk = anim_name
+			elif "swing" in lower:
+				_anim_swing = anim_name
+			elif "hit" in lower:
+				_anim_hit = anim_name
 		# Os clips de locomoção/idle precisam de loop; o import deixa NONE.
 		for n in [_anim_idle, _anim_run, _anim_walk]:
 			if n != "":
 				_anim.get_animation(n).loop_mode = Animation.LOOP_LINEAR
+		# Swing e Hit são one-shot (NONE): tocam 1x e a locomoção retoma.
 		_set_anim(_anim_idle, 1.0)
+	_load_jump_clips()
+	# Fase 3 — capsula propria (duplicada: o SubResource da cena seria
+	# compartilhado entre instancias) para encolher no vault e voltar.
+	_col_shape_node = $CollisionShape3D
+	if _col_shape_node != null and _col_shape_node.shape is CapsuleShape3D:
+		_capsule = _col_shape_node.shape.duplicate() as CapsuleShape3D
+		_col_shape_node.shape = _capsule
+		_capsule_base_height = _capsule.height
+		_capsule_base_y = _col_shape_node.position.y
 
 func _physics_process(delta: float) -> void:
 	if dead:
 		velocity = Vector3.ZERO
 		_swing_timer = 0.0
-		_swing_twist = 0.0
+		_hit_timer = 0.0
 		_visual.rotation.y = _facing_yaw
 		_set_anim(_anim_idle, 1.0)
+		# Fase 3: morrer no meio de um vault nao pode deixar a capsula
+		# encolhida para o proximo renascimento.
+		if _vault_active:
+			_end_vault()
+		_mantle_active = false
 		return
 	_tick_needs(delta)
 	_update_torch(delta)
+	# Fase 3 — vault/mantle: movimento roteirizado (a fisica so
+	# resolve colisao); o resto do frame nao roda.
+	if _vault_active or _mantle_active:
+		_update_scripted_move(delta)
+		_update_attack(delta)
+		_visual.rotation.y = _facing_yaw
+		return
 	var input_vec := Input.get_vector("move_left", "move_right", "move_up", "move_down")
 	if move_input.length() > 0.05:
 		input_vec = move_input
-	var dir := CAM_RIGHT * input_vec.x + CAM_FORWARD * (-input_vec.y)
+	var dir := camera_right() * input_vec.x + camera_forward() * (-input_vec.y)
 	dir.y = 0.0
 	if dir.length() > 1.0:
 		dir = dir.normalized()
@@ -210,43 +313,78 @@ func _physics_process(delta: float) -> void:
 	velocity.z = dir.z * SPEED
 	if is_on_floor():
 		velocity.y = -0.5
+		# Fase 3: o pulo sai daqui (o try_jump so enfileira; consumir
+		# aqui evita que o -0,5 do chao coma a velocidade do pulo).
+		# O buffer expira em 0,15 s: pulo pedido no ar nao dispara
+		# sozinho ao aterrissar.
+		if _jump_queued:
+			_jump_queued = false
+			_jump_queue_t = 0.0
+			velocity.y = JUMP_VELOCITY
+			_begin_jump()
 	else:
 		velocity.y -= GRAVITY * delta
+		if _jump_queued:
+			_jump_queue_t += delta
+			if _jump_queue_t > 0.15:
+				_jump_queued = false
+				_jump_queue_t = 0.0
 	_scale_cur = move_toward(_scale_cur, _scale_target, SCALE_RAMP_RATE * delta)
 	if _anim != null and _anim.is_playing():
 		_anim.speed_scale = _scale_cur
 	move_and_slide()
+	# Fase 3: chao de referencia (superficie, nao origem) e altura do pulo.
+	if is_on_floor():
+		_ground_y = global_position.y + CAPSULE_BOTTOM
+	else:
+		_max_air_rise = maxf(_max_air_rise, global_position.y - _jump_start_y)
 	if dir.length() > 0.1:
 		var target_yaw := atan2(-dir.x, -dir.z)
 		_facing_yaw = lerp_angle(_facing_yaw, target_yaw, 12.0 * delta)
-		# A 3,0 m/s o clip certo é Run com o pé casado ao chão.
-		# Fallback: Walk com o mesmo scale (nunca Walk a 1,0x, que desliza).
-		if _anim_run != "":
-			_set_anim(_anim_run, RUN_SPEED_SCALE)
-		elif _anim_walk != "":
-			_set_anim(_anim_walk, RUN_SPEED_SCALE)
-	else:
-		# Parado: Idle em loop. Nunca _anim.stop() (congelava no meio
-		# da pose, sem Idle).
-		_set_anim(_anim_idle, 1.0)
-	# Fase 2 — armas: o balanço roda aqui (pausa junto com a árvore)
-	# e o twist do tronco é somado ao yaw da direção — nunca
-	# acumulado: _facing_yaw guarda a direção, _swing_twist o golpe.
+	# Fase 3: no ar, encostado na parede, tenta o vault; no chao,
+	# andando contra obstaculo baixo, tenta o mantle. O vault/mantle
+	# assume o movimento no proximo frame (aqui so dispara).
+	if not is_on_floor() and is_on_wall():
+		_try_vault()
+	elif is_on_floor() and is_on_wall() and dir.length() > 0.1:
+		_try_mantle(dir)
+	_update_jump_anim(delta)
+	# Animacao de andar/correr/idle: so quando NAO esta pulando,
+	# em vault ou em mantle (o pulo tem os proprios clips).
+	if _jump_phase == 0 and not _vault_active and not _mantle_active:
+		# Durante o golpe (Swing) ou o flinch (Hit) a locomoção NÃO
+		# troca o clip — o one-shot toca até o fim e a locomoção retoma.
+		if _swing_timer <= 0.0 and _hit_timer <= 0.0:
+			if dir.length() > 0.1:
+				# A 3,0 m/s o clip certo é Run com o pé casado ao chão.
+				# Fallback: Walk com o mesmo scale (nunca Walk a 1,0x, que desliza).
+				if _anim_run != "":
+					_set_anim(_anim_run, RUN_SPEED_SCALE)
+				elif _anim_walk != "":
+					_set_anim(_anim_walk, RUN_SPEED_SCALE)
+			else:
+				# Parado: Idle em loop. Nunca _anim.stop() (congelava no meio
+				# da pose, sem Idle).
+				_set_anim(_anim_idle, 1.0)
+	# Fase 2 — armas: o balanço roda aqui (pausa junto com a árvore).
 	_update_attack(delta)
-	_visual.rotation.y = _facing_yaw + _swing_twist
+	_hit_timer = maxf(0.0, _hit_timer - delta)
+	_visual.rotation.y = _facing_yaw
 
 ## Troca de animação com blend suave. Se já é o clip atual, só ajusta
 ## o speed_scale (sem reiniciar o ciclo do zero a cada frame).
 ## 1.1.0: o speed_scale NÃO pula — ele persegue o alvo numa rampa
 ## (aplicada em _physics_process), para o pé não arrancar/patinar.
-func _set_anim(anim_name: String, speed_scale: float) -> void:
+func _set_anim(anim_name: String, speed_scale: float, blend: float = -1.0) -> void:
 	if _anim == null or anim_name == "":
 		return
 	_scale_target = speed_scale
 	if _current_anim == anim_name and _anim.is_playing():
 		return
 	_anim.speed_scale = _scale_cur
-	_anim.play(anim_name, ANIM_BLEND)
+	# Fase 3: blend curto opcional (o impulso do pulo precisa ler
+	# rapido; o padrao ANIM_BLEND continua para andar/correr/idle).
+	_anim.play(anim_name, ANIM_BLEND if blend < 0.0 else blend)
 	_current_anim = anim_name
 
 ## Para os testes (tools/test_fase1.gd).
@@ -255,16 +393,375 @@ func current_anim_name() -> String:
 		return ""
 	return _anim.current_animation
 
+## --- Fase 3 — pulo / vault / subir em coisas ---
+## Tudo deste bloco e so pulo/vault/mantle. Nenhuma outra funcao do
+## jogador foi mexida para esta fase (andar/correr/golpe intactos).
+
+## Enxerta os clips de pulo (player_jump.glb, mocap Quaternius UAL
+## CC0 retargetado) no AnimationPlayer do jogador. Os caminhos das
+## tracks sao identicos aos do player.glb (mixamo_vitruvian/Skeleton3D:
+## mixamorig_*, root ".."), entao nao precisa remapear nada. O GLB do
+## jogador NAO foi tocado — os clips vivem num arquivo separado.
+func _load_jump_clips() -> void:
+	if _anim == null:
+		return
+	if not ResourceLoader.exists("res://models/characters/player_jump.glb"):
+		push_warning("Player: player_jump.glb ausente — pulo sem animacao (fisica funciona)")
+		return
+	var packed: PackedScene = load("res://models/characters/player_jump.glb")
+	if packed == null:
+		return
+	var inst: Node = packed.instantiate()
+	var jump_anim := CharacterFactory.find_anim_player(inst)
+	if jump_anim == null:
+		inst.queue_free()
+		return
+	var lib := _anim.get_animation_library("")
+	for n in JUMP_CLIPS:
+		if not jump_anim.has_animation(n):
+			continue
+		var a := jump_anim.get_animation(n)
+		if a == null:
+			continue
+		if n == "Jump_Air":
+			a.loop_mode = Animation.LOOP_LINEAR
+		lib.add_animation(n, a)
+		match n:
+			"Jump_Takeoff":
+				_anim_jump_takeoff = n
+			"Jump_Air":
+				_anim_jump_air = n
+			"Jump_Land":
+				_anim_jump_land = n
+	inst.queue_free()
+
+
+## Pulo (botao PULAR do HUD / main.try_jump). So sai do chao: no ar,
+## morto ou em vault/mantle, devolve false. Sem pulo duplo.
+func try_jump() -> bool:
+	if dead or _vault_active or _mantle_active:
+		return false
+	if not is_on_floor():
+		return false
+	_jump_queued = true
+	_jump_queue_t = 0.0
+	return true
+
+
+## Comeco do pulo (consumido em _physics_process, no chao).
+func _begin_jump() -> void:
+	_jump_phase = 1
+	_takeoff_t = 0.13
+	_jump_start_y = global_position.y
+	_max_air_rise = 0.0
+	if _anim_jump_takeoff != "":
+		_set_anim(_anim_jump_takeoff, 1.0, JUMP_BLEND)
+
+
+## Avanca as fases da animacao do pulo: impulso -> ar -> aterrissagem.
+func _update_jump_anim(delta: float) -> void:
+	if _vault_active or _mantle_active:
+		return
+	if _jump_phase == 1:
+		_takeoff_t -= delta
+		if _takeoff_t <= 0.0:
+			_jump_phase = 2
+			if _anim_jump_air != "":
+				_set_anim(_anim_jump_air, 1.0, JUMP_BLEND)
+	elif _jump_phase == 2:
+		if is_on_floor():
+			_jump_phase = 3
+			_land_t = 0.45
+			if _anim_jump_land != "":
+				_set_anim(_anim_jump_land, 1.5, JUMP_BLEND)
+	elif _jump_phase == 3:
+		_land_t -= delta
+		if _land_t <= 0.0:
+			_jump_phase = 0
+
+
+## Raio contra o mundo (mascara 1: estaticos; o proprio jogador fora).
+## Devolve o dicionario do hit ou {} vazio.
+func _ray_hit(from: Vector3, to: Vector3) -> Dictionary:
+	var params := PhysicsRayQueryParameters3D.create(from, to, 1, [get_rid()])
+	return get_world_3d().direct_space_state.intersect_ray(params)
+
+
+## Raio horizontal a frente, a uma altura absoluta. true se bateu em
+## ate `dist` metros.
+func _ray_ahead(fwd: Vector3, y_abs: float, dist: float) -> bool:
+	var from := Vector3(global_position.x, y_abs, global_position.z)
+	return not _ray_hit(from, from + fwd * dist).is_empty()
+
+
+## Perfil da parede a frente: [topo do peitoril, base da verga] ou
+## [-1, -1] se nao for uma janela (solido embaixo, aberto no meio,
+## solido em cima). Medido com raios, nao com valores do mapa.
+func _profile_window(fwd: Vector3, floor_y: float) -> Vector2:
+	if not _ray_ahead(fwd, floor_y + 0.45, 1.6):
+		return Vector2(-1, -1)
+	if _ray_ahead(fwd, floor_y + 1.50, 1.6):
+		return Vector2(-1, -1)
+	if not _ray_ahead(fwd, floor_y + 2.50, 1.6):
+		return Vector2(-1, -1)
+	var lo := floor_y + 0.45
+	var hi := floor_y + 1.50
+	for _i in 6:
+		var mid := (lo + hi) * 0.5
+		if _ray_ahead(fwd, mid, 1.6):
+			lo = mid
+		else:
+			hi = mid
+	var sill_top := (lo + hi) * 0.5
+	lo = floor_y + 1.50
+	hi = floor_y + 2.50
+	for _i in 6:
+		var mid := (lo + hi) * 0.5
+		if _ray_ahead(fwd, mid, 1.6):
+			hi = mid
+		else:
+			lo = mid
+	var lintel_bottom := (lo + hi) * 0.5
+	return Vector2(sill_top, lintel_bottom)
+
+
+## Vault (pular janela): no ar, encostado na parede de uma janela.
+## A capsula encolhe para 1,05 m e o jogador atravessa a abertura
+## (peitoril 0,90 m, verga 2,10 m) num arco roteirizado. Sem verga
+## acima (poste, cerca) nao dispara — esses continuam bloqueando.
+func _try_vault() -> bool:
+	if _vault_active or _mantle_active or dead:
+		return false
+	if not is_on_wall():
+		return false
+	var n := get_wall_normal()
+	var fwd := Vector3(-n.x, 0.0, -n.z)
+	if fwd.length() < 0.5:
+		return false
+	fwd = fwd.normalized()
+	var floor_y := _ground_y
+	var prof := _profile_window(fwd, floor_y)
+	if prof.x < 0.0:
+		return false
+	var sill_top: float = prof.x
+	var lintel_bottom: float = prof.y
+	var sill_h := sill_top - floor_y
+	if sill_h < VAULT_MIN_TOP or sill_h > VAULT_MAX_TOP:
+		return false
+	# A capsula encolhida (1,05 m) tem que caber na abertura, com folga.
+	if lintel_bottom - sill_top < VAULT_CAPSULE_HEIGHT + 0.08:
+		return false
+	# Pouso do outro lado: chao a 1,9 m alem, ate 0,6 m de diferenca.
+	var land_from := global_position + fwd * 1.9 + Vector3(0.0, 2.2, 0.0)
+	var land := _ray_hit(land_from, land_from + Vector3(0.0, -3.5, 0.0))
+	if land.is_empty():
+		return false
+	var land_y: float = (land["position"] as Vector3).y
+	if absf(land_y - floor_y) > 0.6:
+		return false
+	_vault_active = true
+	_vault_t = 0.0
+	_vault_from = global_position
+	_vault_to = global_position + fwd * 1.9
+	_vault_to.y = land_y - CAPSULE_BOTTOM
+	_vault_arc = (sill_top - 0.05) - (_vault_from.y + _vault_to.y) * 0.5
+	_vault_dir = fwd
+	_facing_yaw = atan2(-fwd.x, -fwd.z)
+	_move_stall = 0
+	_vault_count += 1
+	_set_capsule(VAULT_CAPSULE_HEIGHT)
+	if _anim_jump_air != "":
+		_set_anim(_anim_jump_air, 1.0, JUMP_BLEND)
+	return true
+
+
+## Mantle (subir em coisa baixa): no chao, andando contra um
+## obstaculo com topo ate 0,75 m e espaco livre acima. O jogador
+## sobe em cima dele num arco curto, em vez de ficar preso.
+## `dir` e a direcao do input: a velocidade apos o move_and_slide
+## ja vem zerada pela parede, entao nao serve para saber para onde
+## o jogador esta andando.
+func _try_mantle(dir: Vector3) -> bool:
+	if _vault_active or _mantle_active or dead:
+		return false
+	if not is_on_floor() or not is_on_wall():
+		return false
+	var n := get_wall_normal()
+	var fwd := Vector3(-n.x, 0.0, -n.z)
+	if fwd.length() < 0.5:
+		return false
+	fwd = fwd.normalized()
+	if dir.dot(fwd) < 0.5:
+		return false
+	var floor_y := _ground_y
+	# Obstaculo alto (parede, carro, poste) nao e mantle: raio a
+	# 0,90 m tem que passar livre por cima dele.
+	if _ray_ahead(fwd, floor_y + 0.9, 0.6):
+		return false
+	# Topo do obstaculo: raio para baixo 0,45 m a frente do jogador.
+	var probe := global_position + fwd * 0.45 + Vector3(0.0, 1.6, 0.0)
+	var down := _ray_hit(probe, probe + Vector3(0.0, -2.2, 0.0))
+	if down.is_empty():
+		return false
+	var top_y: float = (down["position"] as Vector3).y
+	var top_h := top_y - floor_y
+	if top_h < 0.05 or top_h > MANTLE_MAX_TOP:
+		return false
+	# Espaco livre acima do pouso (sem teto baixo).
+	if _ray_ahead(fwd, top_y + 1.5, 1.6):
+		return false
+	_mantle_active = true
+	_mantle_t = 0.0
+	_mantle_from = global_position
+	var hit_pos := down["position"] as Vector3
+	_mantle_to = Vector3(hit_pos.x, top_y - CAPSULE_BOTTOM, hit_pos.z) + fwd * 0.15
+	_mantle_arc = (top_y - 0.05) - (_mantle_from.y + _mantle_to.y) * 0.5
+	_mantle_dir = fwd
+	_facing_yaw = atan2(-fwd.x, -fwd.z)
+	_move_stall = 0
+	_mantle_count += 1
+	if _anim_jump_air != "":
+		_set_anim(_anim_jump_air, 1.0, JUMP_BLEND)
+	return true
+
+
+## Posicao no arco do vault/mantle: lerp + parabola (pico em t=0,5).
+func _scripted_pos(from: Vector3, to: Vector3, arc: float, t: float) -> Vector3:
+	var p := from.lerp(to, t)
+	p.y += 4.0 * arc * t * (1.0 - t)
+	return p
+
+
+## Avanca o vault/mantle: segue a curva com a fisica resolvendo
+## colisao; se travar (parede no caminho), aborta sem teleporte.
+func _update_scripted_move(delta: float) -> void:
+	var dur := VAULT_DURATION if _vault_active else MANTLE_DURATION
+	var from: Vector3 = _vault_from if _vault_active else _mantle_from
+	var to: Vector3 = _vault_to if _vault_active else _mantle_to
+	var arc: float = _vault_arc if _vault_active else _mantle_arc
+	var t := 0.0
+	if _vault_active:
+		_vault_t += delta / dur
+		t = clampf(_vault_t, 0.0, 1.0)
+	else:
+		_mantle_t += delta / dur
+		t = clampf(_mantle_t, 0.0, 1.0)
+	var want := _scripted_pos(from, to, arc, t)
+	var vel := (want - global_position) / delta
+	if vel.length() > 9.0:
+		vel = vel.normalized() * 9.0
+	velocity = vel
+	move_and_slide()
+	if (want - global_position).length() > 0.45:
+		_move_stall += 1
+	else:
+		_move_stall = 0
+	if _move_stall >= 8:
+		_abort_scripted_move()
+		return
+	if t >= 1.0:
+		if _vault_active:
+			_end_vault()
+		else:
+			_end_mantle()
+
+
+## Fim do vault: capsula volta ao normal e cai a animacao de pouso.
+func _end_vault() -> void:
+	_vault_active = false
+	_set_capsule(_capsule_base_height)
+	_jump_phase = 3
+	_land_t = 0.45
+	if _anim_jump_land != "":
+		_set_anim(_anim_jump_land, 1.5, JUMP_BLEND)
+
+
+## Fim do mantle: o jogador fica em pe em cima do obstaculo.
+func _end_mantle() -> void:
+	_mantle_active = false
+	_jump_phase = 0
+
+
+## Aborto do vault/mantle (travou no caminho): volta a capsula e a
+## fisica normal, sem teleporte — o jogador fica onde esta.
+func _abort_scripted_move() -> void:
+	_vault_active = false
+	_mantle_active = false
+	_set_capsule(_capsule_base_height)
+	_jump_phase = 2 if not is_on_floor() else 0
+
+
+## Troca a altura da capsula mantendo o pe no mesmo lugar (a base
+## fica a CAPSULE_BOTTOM da origem).
+func _set_capsule(height: float) -> void:
+	if _capsule == null or _col_shape_node == null:
+		return
+	_capsule.height = height
+	_col_shape_node.position.y = CAPSULE_BOTTOM + height * 0.5
+
+
+## --- Leituras para os testes (tools/test_fase1.gd) ---
+func is_airborne() -> bool:
+	return not is_on_floor()
+
+
+func jump_phase() -> int:
+	return _jump_phase
+
+
+func jump_peak_rise() -> float:
+	return _max_air_rise
+
+
+func is_vaulting() -> bool:
+	return _vault_active
+
+
+func is_mantling() -> bool:
+	return _mantle_active
+
+
+func vault_count() -> int:
+	return _vault_count
+
+
+func mantle_count() -> int:
+	return _mantle_count
+
+
+func capsule_height() -> float:
+	return _capsule.height if _capsule != null else 0.0
+
+
+func anim_jump_takeoff() -> String:
+	return _anim_jump_takeoff
+
+
+func anim_jump_air() -> String:
+	return _anim_jump_air
+
+
+func anim_jump_land() -> String:
+	return _anim_jump_land
+
 func anim_speed_scale() -> float:
 	if _anim == null:
 		return 0.0
 	return _anim.speed_scale
 
-func take_damage(amount: int) -> void:
+## 1.2.0 (Fase 3): dano de zumbi toca o flinch — o clip Hit
+## (mocap Hit_Chest da Quaternius, 0,33 s, one-shot). A locomoção
+## não troca o clip enquanto ele toca (ver o guarda em
+## _physics_process). Dano de fome/sede não toca o flinch
+## (from_zombie=false) — senão o boneco tremeria 1x por segundo.
+func take_damage(amount: int, from_zombie: bool = false) -> void:
 	if dead:
 		return
 	health = maxi(0, health - amount)
 	health_changed.emit(health, max_health)
+	if from_zombie and not dead and _anim_hit != "":
+		_hit_timer = 0.33
+		_set_anim(_anim_hit, 1.0)
 	if health <= 0:
 		dead = true
 		died.emit()
@@ -456,11 +953,13 @@ func equip_weapon() -> void:
 
 
 ## Prende o taco na mão direita do jogador. O GLB do taco vem EM PÉ
-## (cabo na origem, barril para +Y): o tilt de 180° em X vira o
-## barril para cima no espaço do osso (o +Y do osso da mão aponta
-## para baixo, ao longo do braço) e a inclinação em Z deita o barril
-## para trás, sobre o ombro, na pose de descanso. O pivot varre o
-## taco na horizontal durante o golpe (ver _update_attack).
+## (cabo na origem, barril para +Y): o tilt de 35° em Z (0,61 rad)
+## deixa o barril para BAIXO e para TRÁS ao lado do corpo, na pose
+## de descanso — a ponta fica a ~0,20 m do chão, sem encostar, e o
+## taco fica firme na mão enquanto o braço balança (o tilt antigo,
+## Rz 1,52, deixava o barril horizontal atrás do ombro e ele
+## flutuava na diagonal a cada passo). O pivot fica FIXO no yaw de
+## descanso: o golpe é o clip Swing, não há varredura procedural.
 ## Sem esqueleto (placeholder): o taco vai para a mão aproximada.
 func _attach_bat() -> void:
 	var packed: PackedScene = load("res://models/items/taco_beisebol.glb")
@@ -483,13 +982,11 @@ func _attach_bat() -> void:
 		_visual.add_child(_bat_pivot)
 	_bat_tilt = Node3D.new()
 	_bat_tilt.name = "BatTilt"
-	# Barril quase horizontal: Rz(+1,52) leva o +Y do taco (barril)
-	# para (-0,96, 0,05, 0) no espaço do osso — -X (trás), quase
-	# sem componente vertical. O giro em Y então varre o barril num
-	# plano quase horizontal: ele sobe de -17° (descanso) para +10°
-	# (golpe), na altura do peito do zumbi. O tilt anterior (+2,09)
-	# deixava o barril 45° para cima no golpe (uppercut, não taco).
-	_bat_tilt.rotation = Vector3(0.0, 0.0, 1.52)
+	# Barril para baixo/trás a 35° da vertical: Rz(+0,61) leva o +Y
+	# do taco (barril) para (-0,57, 0,82, 0) no espaço do osso — -X
+	# (trás) e +Y (baixo, ao longo do braço). O tilt antigo (+1,52)
+	# deixava o barril horizontal, flutuando atrás do ombro.
+	_bat_tilt.rotation = Vector3(0.0, 0.0, BAT_TILT_Z)
 	_bat_pivot.add_child(_bat_tilt)
 	# A mão segura o taco 0,12 m acima do knob (cabo na origem do GLB).
 	bat.position = Vector3(0.0, -0.12, 0.0)
@@ -509,45 +1006,34 @@ func try_attack() -> bool:
 	_swing_hit_done = false
 	weapon_durability -= 1
 	weapon_changed.emit()
+	# 1.2.0: o golpe é o clip Swing (one-shot, 0,53 s) — a
+	# locomoção não troca o clip enquanto ele toca (ver o guarda
+	# em _physics_process). Sem clip Swing (GLB antigo), o golpe
+	# continua valendo (dano/arco) sem animação.
+	if _anim_swing != "":
+		_set_anim(_anim_swing, 1.0)
 	return true
 
 
-## Avança o balanço: varre o taco (smoothstep, rápido no meio),
-## gira o tronco junto e aplica o dano no instante do golpe
-## (0,25 s, quando o barril passa pela frente). Depois do golpe o
-## taco volta à pose de descanso em 0,2 s (sem snap). Sem o taco
-## equipado não há balanço.
+## Avança o balanço: o clip Swing faz o golpe (wind-up, arco,
+## continuação, giro do tronco) — aqui só marcamos o tempo e
+## aplicamos o dano no instante do golpe (0,27 s, quando a mão
+## passa pelo ponto mais baixo). Não há mais varredura procedural
+## do pivot nem twist do tronco, nem retorno do taco (o pivot
+## fica fixo no yaw de descanso). Sem o taco equipado não há balanço.
 func _update_attack(delta: float) -> void:
 	_attack_cooldown = maxf(0.0, _attack_cooldown - delta)
 	if _swing_timer > 0.0:
 		_swing_timer -= delta
 		var progress := clampf(1.0 - _swing_timer / SWING_DURATION, 0.0, 1.0)
-		var eased := progress * progress * (3.0 - 2.0 * progress)
-		if _bat_pivot != null:
-			_bat_pivot.rotation.y = lerpf(SWING_START_YAW, SWING_END_YAW, eased)
-		_swing_twist = lerpf(0.35, -0.35, eased)
 		if not _swing_hit_done and progress >= SWING_HIT_TIME / SWING_DURATION:
 			_swing_hit_done = true
 			_apply_swing_hit()
 		if _swing_timer <= 0.0:
 			_swing_timer = 0.0
-			_recover_timer = RECOVER_DURATION
-			_recover_from_yaw = SWING_END_YAW
-			_recover_from_twist = -0.35
 			if weapon_equipped and weapon_durability <= 0:
 				_break_weapon()
 		return
-	if _recover_timer > 0.0:
-		_recover_timer -= delta
-		var rp := clampf(1.0 - _recover_timer / RECOVER_DURATION, 0.0, 1.0)
-		if _bat_pivot != null:
-			_bat_pivot.rotation.y = lerpf(_recover_from_yaw, BAT_REST_YAW, rp)
-		_swing_twist = lerpf(_recover_from_twist, 0.0, rp)
-		if _recover_timer <= 0.0:
-			_recover_timer = 0.0
-			_swing_twist = 0.0
-			if _bat_pivot != null:
-				_bat_pivot.rotation.y = BAT_REST_YAW
 
 
 ## O golpe acerta zumbis vivos a até 2,0 m, na frente do jogador

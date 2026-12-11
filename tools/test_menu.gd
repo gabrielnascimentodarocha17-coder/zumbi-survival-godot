@@ -70,6 +70,17 @@ func _process(_delta: float) -> bool:
 						str(_menu.settings_button != null), str(_menu.quit_button != null)])
 				_check("tag ZUMBI-A1 no menu", _menu.tag_label != null and _menu.tag_label.text == "ZUMBI-A1",
 					"texto='%s'" % ("" if _menu.tag_label == null else _menu.tag_label.text))
+				# Fase 3 (1.2.0) — menu em terceira pessoa: jogador
+				# parado no centro do mapa, câmera orbitando por trás
+				# dele a 5,5 m (antes: órbita a 24 m olhando de cima).
+				var showcase: Node = _menu.get_node_or_null("ShowcasePlayer")
+				var cam_m: Camera3D = _menu.get_node("Camera3D")
+				var pivot_m := Vector3(0, 1.6, 0)
+				if showcase != null:
+					pivot_m = (showcase as Node3D).global_position + Vector3(0, 1.6, 0)
+				_check("menu mostra o jogador parado em terceira pessoa (órbita a 5,5 m)",
+					showcase != null and cam_m.global_position.distance_to(pivot_m) > 5.0 and cam_m.global_position.distance_to(pivot_m) < 6.0,
+					"showcase=%s dist câmera–jogador=%.2f m" % [str(showcase != null), cam_m.global_position.distance_to(pivot_m)])
 				_check("título é arte (TextureRect com PNG)", _menu.title_texture != null and _menu.title_texture.texture != null,
 					"texture=%s" % str(_menu.title_texture.texture if _menu.title_texture != null else null))
 				_check("layout cabe em 1280x720", _rects_inside_viewport(_menu),
@@ -80,8 +91,13 @@ func _process(_delta: float) -> bool:
 		2:
 			if _frames >= 30:
 				var cam2: Vector3 = _menu.get_node("Camera3D").global_position
-				_check("câmera passeia pelo mapa (fundo vivo)", cam2.distance_to(_cam_pos_1) > 0.5,
-					"deslocamento=%.2f m em 0.5 s" % cam2.distance_to(_cam_pos_1))
+				# Fase 3 (1.2.0): órbita a 5,5 m e 0,05 rad/s desloca
+				# ~0,14 m em 0,5 s (antes, a 24 m, eram ~0,6 m) — o
+				# limite antigo de 0,5 m não vale mais para a órbita
+				# em terceira pessoa.
+				_check("câmera passeia pelo mapa (fundo vivo)",
+					cam2.distance_to(_cam_pos_1) > 0.1,
+					"deslocamento=%.2f m em 0.5 s (órbita 5,5 m a 0,05 rad/s)" % cam2.distance_to(_cam_pos_1))
 				root.size = Vector2i(1920, 864)
 				_phase = 3
 				_frames = 0

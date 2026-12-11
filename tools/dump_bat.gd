@@ -28,10 +28,9 @@ func _bat_info(tag: String) -> void:
 	var hand: Vector3 = pivot.global_transform.origin
 	var dir := (tip - knob).normalized()
 	var fwd := _player.facing_dir()
-	print("BAT %s mao=%s knob=%s ponta=%s dir_barril=%s frente=%s dot=%.2f pivot_yaw=%.2f twist=%.2f" % [
+	print("BAT %s mao=%s knob=%s ponta=%s dir_barril=%s frente=%s dot=%.2f pivot_yaw=%.2f" % [
 		tag, str(hand), str(knob), str(tip),
-		str(dir), str(fwd), dir.dot(fwd), pivot.rotation.y,
-		_player.get("_swing_twist")])
+		str(dir), str(fwd), dir.dot(fwd), pivot.rotation.y])
 
 
 func _process(_delta: float) -> bool:
@@ -45,13 +44,13 @@ func _process(_delta: float) -> bool:
 		_bat_info("descanso")
 	if _frames == 12:
 		_game.try_attack()
-	if _frames == 17:
-		_bat_info("balanco meio (0,08 s)")
-	if _frames == 22:
-		_bat_info("balanco golpe (0,17 s)")
+	if _frames == 20:
+		_bat_info("balanco meio (0,13 s)")
 	if _frames == 28:
-		_bat_info("balanco fim (0,27 s)")
-	if _frames == 35:
+		_bat_info("balanco golpe (0,27 s)")
+	if _frames == 44:
+		_bat_info("balanco fim (0,53 s)")
+	if _frames == 50:
 		_bat_info("depois")
 		quit(0)
 		return true

@@ -49,6 +49,13 @@ const WANDER_REPICK_MAX := 9.0
 const SHAMBLE_NATURAL_SPEED := 0.55
 const WANDER_SPEED_SCALE := WANDER_SPEED / SHAMBLE_NATURAL_SPEED # ~1,09
 const ATTACK_STRIKE_TIME := 0.45 # dano no momento do golpe
+## 1.2.0 (Fase 3): avanço (lunge) durante a janela do golpe — o
+## zumbi avança ~0,35 m em direção ao jogador (0,78 m/s durante
+## os 0,45 s até o dano), sem atravessá-lo (para a 0,6 m). Antes
+## ele ficava parado ao lado do jogador enquanto atacava.
+const LUNGE_DISTANCE := 0.35
+const LUNGE_SPEED := LUNGE_DISTANCE / ATTACK_STRIKE_TIME
+const LUNGE_MIN_DIST := 0.6
 ## 1.1.0 FLUIDEZ: blend 0,12 -> 0,28 s + rampa de speed_scale (mesmo
 ## motivo do player: a perseguicao entrava/saia num frame; o quadril
 ## parava em 1 frame e os pes deslizavam — medido no probe).
@@ -152,7 +159,7 @@ func _physics_process(delta: float) -> void:
 			if target != null and not target.dead:
 				var d: float = (target.global_position - global_position).length()
 				if d <= ATTACK_RANGE + 0.4:
-					target.take_damage(ATTACK_DAMAGE)
+					target.take_damage(ATTACK_DAMAGE, true)
 	if target == null or target.dead:
 		chasing = false
 		state = State.IDLE
@@ -181,10 +188,19 @@ func _physics_process(delta: float) -> void:
 			_set_anim(_anim_walk, chase_speed() / SHAMBLE_NATURAL_SPEED * _speed_jitter)
 		else:
 			state = State.ATTACK
-			velocity.x = 0.0
-			velocity.z = 0.0
 			_face(to.normalized(), delta)
 			_update_attack()
+			# Lunge: durante a janela do golpe (até o dano, 0,45 s)
+			# o zumbi avança em direção ao jogador — sem ele o
+			# ataque parecia parado. Para a 0,6 m (não atravessa)
+			# e para quando o golpe cai (_strike_pending=false).
+			if _strike_pending and dist > LUNGE_MIN_DIST:
+				var dir := to.normalized()
+				velocity.x = dir.x * LUNGE_SPEED
+				velocity.z = dir.z * LUNGE_SPEED
+			else:
+				velocity.x = 0.0
+				velocity.z = 0.0
 	else:
 		state = State.WANDER
 		_update_wander(delta)

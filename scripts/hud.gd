@@ -4,6 +4,8 @@ extends CanvasLayer
 signal restart_requested
 signal menu_requested
 signal collect_requested
+## Fase 3 — pulo: tocar em PULAR (sempre visivel).
+signal jump_requested
 ## Fase 2 — armas: tocar em ATACAR (só aparece com taco equipado).
 signal attack_requested
 ## Fase 2 — fome/sede: tocar em USAR numa linha da mochila.
@@ -33,6 +35,8 @@ var toast_label: Label
 ## Fase 2 — armas: botão de atacar + rótulo da arma equipada.
 var attack_button: Button
 var weapon_label: Label
+## Fase 3 — pulo: botão PULAR, sempre visível.
+var jump_button: Button
 ## Fase 2 — crafting (item 5): botão CRIAR, painel de receitas e
 ## indicador da tocha acesa ("TOCHA — 98 s").
 var craft_button: Button
@@ -481,6 +485,35 @@ func _build() -> void:
 	attack_button.visible = false
 	attack_button.pressed.connect(func() -> void: attack_requested.emit())
 	add_child(attack_button)
+
+	# --- Botão PULAR (Fase 3) — canto inferior direito, à esquerda
+	# do COLETAR: 220x90 px, ao alcance do polegar direito, SEMPRE
+	# visível (o pulo não depende de item nem de arma). O joystick
+	# só usa a metade esquerda da tela, e o COLETAR fica 20 px à
+	# direita dele — não há sobreposição com nenhum botão.
+	jump_button = Button.new()
+	jump_button.text = "PULAR"
+	jump_button.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	jump_button.position = Vector2(-500, -128)
+	jump_button.size = Vector2(220, 90)
+	jump_button.add_theme_font_size_override("font_size", 32)
+	jump_button.add_theme_color_override("font_color", Color(1, 1, 1))
+	var jbg := StyleBoxFlat.new()
+	jbg.bg_color = Color(0.08, 0.38, 0.30, 0.92)
+	jbg.set_corner_radius_all(12)
+	jbg.border_width_left = 3
+	jbg.border_width_right = 3
+	jbg.border_width_top = 3
+	jbg.border_width_bottom = 3
+	jbg.border_color = Color(0.35, 0.85, 0.55)
+	jump_button.add_theme_stylebox_override("normal", jbg)
+	var jpress := jbg.duplicate() as StyleBoxFlat
+	jpress.bg_color = Color(0.12, 0.55, 0.42, 0.95)
+	jump_button.add_theme_stylebox_override("pressed", jpress)
+	jump_button.add_theme_stylebox_override("hover", jpress)
+	jump_button.add_theme_stylebox_override("focus", jpress)
+	jump_button.pressed.connect(func() -> void: jump_requested.emit())
+	add_child(jump_button)
 
 	# --- Toast ("Coletou: ...") — centro, abaixo do topo ---
 	toast_label = Label.new()

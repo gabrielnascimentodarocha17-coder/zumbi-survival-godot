@@ -30,6 +30,9 @@ var _item0: PickupItem = null
 var _item0_type := ""
 var _item1: PickupItem = null
 var _item1_type := ""
+## Fase 3 (1.2.0) — câmera em terceira pessoa.
+var _cam_yaw_before := 0.0
+var _cam_start_pos := Vector3.ZERO
 var _total_before_far := 0
 var _hunger_before := 0.0
 var _thirst_before := 0.0
@@ -43,6 +46,32 @@ var _z3_start_dist := 0.0
 var _taco: PickupItem = null
 var _zw: Zombie = null
 var _zw_hp := 0
+## 1.2.0 (Fase 3) — amostras dos testes novos de animação.
+var _bat_worst_dot := 1.0
+var _bat_best_dot := -1.0
+var _swing_tips: Array = []
+var _lunge_start_dist := 0.0
+## 1.2.0 (Fase 3, integração) — maior diferença de fase/velocidade
+## entre dois zumbis amostrada na fase 8 (o cheque de dessincronia
+## era uma única amostra e falhava ~1 em 23 rodadas por azar: as
+## fases podem coincidir num instante mesmo com velocidades
+## diferentes — ver _check de dessincronia na fase 8).
+var _desync_best := 0.0
+var _desync_sdiff := 0.0
+## Fase 3 — pulo / vault / mantle.
+var _jump_y0 := 0.0
+var _jump_ok := false
+var _jump_double := false
+var _jump_air_anim := ""
+var _vault_jumped := false
+var _vault_saw := false
+var _vault_before := 0
+var _mantle_saw := false
+var _mantle_before := 0
+var _mantle_y := 0.0
+var _mantle_settle := 0
+var _col_before := 0
+var _col_max_y := 0.0
 
 func _initialize() -> void:
 	var packed: PackedScene = load("res://scenes/game.tscn")
@@ -100,16 +129,29 @@ func _process(_delta: float) -> bool:
 				_phase = 2
 				_frames = 0
 		2:
-			if _frames >= 30:
+			if _frames == 30:
 				var cam: Camera3D = _game.get_node("CameraRig/Camera3D")
-				var want: Vector3 = _player.global_position + Vector3(4.8, 6.4, 4.8)
-				var err := cam.global_position.distance_to(want)
-				_check("câmera segue o jogador", err < 2.0,
-					"erro=%.2f m (cam=%s alvo=%s)" % [err, str(cam.global_position), str(want)])
 				var rig: Node3D = _game.get_node("CameraRig")
-				var cam_dist: float = (rig.get("offset") as Vector3).length()
-				_check("câmera próxima (jogador ~2,5x maior na tela)", cam_dist > 8.0 and cam_dist < 11.0,
-					"distância=%.2f m (antes 23,3 m)" % cam_dist)
+				# Fase 3 (1.2.0) — a câmera isométrica (offset (4,8, 6,4,
+				# 4,8), 9,33 m) foi SUBSTITUÍDA pela terceira pessoa:
+				# pivô no peito do jogador (1,7 m), câmera 5,0 m atrás,
+				# pitch 18°, FOV 60°. O cheque antigo ("erro < 2,0 m
+				# para o alvo isométrico" e "distância 8-11 m") não vale
+				# mais — o novo mede o erro para a posição de terceira
+				# pessoa e a distância de 5,0 m.
+				var pivot: Vector3 = _player.global_position + Vector3(0, 1.7, 0)
+				var want: Vector3 = rig.desired_camera_position()
+				var err := cam.global_position.distance_to(want)
+				_check("câmera em terceira pessoa segue o jogador (5,0 m atrás, pitch 18°)",
+					err < 0.6,
+					"erro=%.2f m (cam=%s alvo=%s)" % [err, str(cam.global_position), str(want)])
+				var cam_dist: float = cam.global_position.distance_to(pivot)
+				_check("câmera a 5,0 m do jogador (antes 9,33 m isométrica)",
+					cam_dist > 4.5 and cam_dist < 5.5,
+					"distância=%.2f m (pivô=%s)" % [cam_dist, str(pivot)])
+				_check("câmera olha para o jogador (frente da câmera aponta ao pivô)",
+					cam.global_transform.basis.z.normalized().dot((pivot - cam.global_position).normalized()) < -0.95,
+					"dot=%.3f (esperado ~-1: -Z da câmera para o pivô)" % cam.global_transform.basis.z.normalized().dot((pivot - cam.global_position).normalized()))
 				var env: Environment = _game.get_node("WorldEnvironment").environment
 				_check("névoa leve (densidade reduzida)", env.fog_density <= 0.004,
 					"fog_density=%.4f (antes 0,008)" % env.fog_density)
@@ -122,8 +164,8 @@ func _process(_delta: float) -> bool:
 				_check("paredes/chão usam material PBR texturizado", _check_textured_walls(),
 					"albedo+normal+ORM Poly Haven, uv1_scale por trecho (antes: cor chapada)")
 				# --- Cheques novos da 1.0.3 (polimento) ---
-				_check("personagens v5 no jogo (52 ossos, clips 2,0/1,067/1,133 s)", _check_player_glb(),
-					"player.glb v5 com fluidez (smoothing + Idle com movimento; antes v4: Idle estátua)")
+				_check("personagens v6 no jogo (52 ossos, clips 2,0/0,933/1,333/0,53/0,33 s)", _check_player_glb(),
+					"player.glb v6 com jog/walk/hit/swing da Quaternius (antes v5: CMU 1,067/1,133 s, sem Swing/Hit)")
 				_check("braços corrigidos de verdade (Idle: mãos ±0,20 m ao lado; shamble: mãos para frente)", _check_arm_fix(),
 					"mãos do jogador a 0,20 m do corpo e 0,05 m abaixo do quadril; zumbi com as mãos 0,2-0,4 m para frente (antes: braços abertos a ±0,46 m, T-pose)")
 				_check("pernas não cruzam a linha média (Walk/Run/Shamble, 1.0.4)", _check_legs_fix(),
@@ -149,6 +191,49 @@ func _process(_delta: float) -> bool:
 				_check("transição pré-carrega a cena (load_threaded + fallback sincrono)",
 					menu_src.contains("load_threaded_request") and menu_src.contains("change_scene_to_packed") and menu_src.contains("_use_sync_fallback"),
 					"menu mostra 'Carregando...' durante o load; fade 0,25 s (antes: preto ~2 s)")
+				# Fase 3 (1.2.0) — giro livre: arrastar 250 px para a
+				# direita gira o yaw ~-1,0 rad (0,004 rad/px).
+				var rig2: Node3D = _game.get_node("CameraRig")
+				_cam_yaw_before = rig2.yaw
+				rig2.drag_by(Vector2(250, 0))
+			if _frames == 45:
+				var rig3: Node3D = _game.get_node("CameraRig")
+				_check("arrastar gira o yaw (250 px -> ~-1,0 rad)",
+					absf((rig3.yaw - _cam_yaw_before) - (-1.0)) < 0.15,
+					"yaw %.2f -> %.2f rad (delta=%.2f, esperado -1,00)" % [_cam_yaw_before, rig3.yaw, rig3.yaw - _cam_yaw_before])
+				# Pitch: arrastar muito para cima trava no mínimo (5°).
+				rig3.drag_by(Vector2(0, -2000))
+			if _frames == 60:
+				var rig4: Node3D = _game.get_node("CameraRig")
+				_check("pitch limitado embaixo (não passa de 5°)",
+					absf(rad_to_deg(rig4.pitch) - 5.0) < 1.0,
+					"pitch=%.1f° (arrastar -2000 px para cima)" % rad_to_deg(rig4.pitch))
+				# Arrastar muito para baixo trava no máximo (50°).
+				rig4.drag_by(Vector2(0, 4000))
+			if _frames == 75:
+				var rig5: Node3D = _game.get_node("CameraRig")
+				_check("pitch limitado em cima (não passa de 30°)",
+					absf(rad_to_deg(rig5.pitch) - 30.0) < 1.0,
+					"pitch=%.1f° (arrastar +4000 px para baixo)" % rad_to_deg(rig5.pitch))
+				# Movimento relativo à câmera: yaw 90° (frente -X) e
+				# joystick para cima — o jogador tem que andar para -X
+				# (para onde a câmera olha), não para o norte (-Z).
+				rig5.set_yaw_pitch(PI / 2.0, 18.0)
+				_cam_start_pos = _player.global_position
+				Input.action_press("move_up")
+			if _frames == 105:
+				Input.action_release("move_up")
+				var rig6: Node3D = _game.get_node("CameraRig")
+				var moved_vec: Vector3 = _player.global_position - _cam_start_pos
+				var moved_len := moved_vec.length()
+				var fwd: Vector3 = _player.camera_forward()
+				_check("joystick é relativo à câmera (para cima = para onde ela olha)",
+					moved_len > 1.0 and moved_vec.normalized().dot(fwd) > 0.9,
+					"deslocou %.2f m direção=%s frente da câmera=%s (yaw 90°: frente -X)" % [moved_len, str(moved_vec.normalized()), str(fwd)])
+				_check("jogador olha para a direção do movimento",
+					_player.facing_dir().dot(moved_vec.normalized()) > 0.9,
+					"frente do jogador=%s direção do movimento=%s" % [str(_player.facing_dir()), str(moved_vec.normalized())])
+				rig6.set_yaw_pitch(0.0, 18.0)
 				_phase = 3
 				_frames = 0
 				_zombie = _game.zombies[0]
@@ -237,29 +322,42 @@ func _process(_delta: float) -> bool:
 			if _frames == 35:
 				_p_scale_d35 = _player.anim_speed_scale()
 			if _frames == 1:
+				_desync_best = 0.0
+				_desync_sdiff = 0.0
+				Input.action_press("move_up")
+			if _frames in [1, 10, 20, 30]:
+				# Amostra a dessincronia em 4 instantes (0,5 s): as
+				# fases derivam com velocidades diferentes, então o
+				# máximo ao longo das amostras é o que prova que os
+				# zumbis não andam em sincronia (clone). Uma única
+				# amostra pode pegá-los cruzando por azar. Diferença
+				# de fase com volta do loop (clip 2,267 s).
 				var a0: float = _game.zombies[0].anim_position()
 				var a1: float = _game.zombies[1].anim_position()
 				var s0: float = _game.zombies[0].anim_speed_scale()
 				var s1: float = _game.zombies[1].anim_speed_scale()
-				_check("zumbis dessincronizados (fase/velocidade diferentes)",
-					absf(a0 - a1) > 0.05 or absf(s0 - s1) > 0.01,
-					"anim_pos z0=%.2f z1=%.2f s, speed_scale z0=%.2f z1=%.2f" % [a0, a1, s0, s1])
-				Input.action_press("move_up")
+				var dd := absf(a0 - a1)
+				dd = minf(dd, 2.267 - dd)
+				_desync_best = maxf(_desync_best, dd)
+				_desync_sdiff = maxf(_desync_sdiff, absf(s0 - s1))
 			if _frames == 30:
 				Input.action_release("move_up")
-				_check("jogador corre com clip Run e pé casado ao chão",
-					_player.current_anim_name().to_lower().contains("run") and absf(_player.anim_speed_scale() - 2.26) < 0.4,
-					"anim='%s' speed_scale=%.2f (esperado ~2.26 = 3,0/1,33; 4,24 passos/s)" % [_player.current_anim_name(), _player.anim_speed_scale()])
+				_check("zumbis dessincronizados (fase/velocidade diferentes)",
+					_desync_best > 0.05 or _desync_sdiff > 0.01,
+					"pior diferença de fase=%.2f s (max 4 amostras) e de velocidade=%.2f (antes: 1 amostra, falhava por azar)" % [_desync_best, _desync_sdiff])
+				_check("jogador corre com clip Run em velocidade nativa (scale 1,0)",
+					_player.current_anim_name().to_lower().contains("run") and absf(_player.anim_speed_scale() - 1.0) < 0.15,
+					"anim='%s' speed_scale=%.2f (esperado 1,0 = jog UAL nativo, 2,14 passos/s; antes v5: 2,26 = 3,0/1,33, 4,24 passos/s)" % [_player.current_anim_name(), _player.anim_speed_scale()])
 			if _frames >= 40:
 				_check("jogador parado toca Idle (não congela no meio da pose)",
 					_player.current_anim_name().to_lower().contains("idle"),
 					"anim='%s'" % _player.current_anim_name())
-				_check("arranque Idle->Run tem rampa (sem pulo 1,0 -> 2,26)",
-					_p_scale_f5 > 1.05 and _p_scale_f5 < 2.2 and absf(_p_scale_f20 - 2.26) < 0.1,
-					"speed_scale f5=%.2f (ainda subindo) f20=%.2f (chegou a 2,26); antes v4: 1,0 -> 2,26 num frame" % [_p_scale_f5, _p_scale_f20])
-				_check("parada Run->Idle tem rampa (quadril não para em 1 frame)",
-					_p_scale_d32 > 1.5 and _p_scale_d32 < 2.26 and _p_scale_d35 < _p_scale_d32,
-					"speed_scale f32=%.2f f35=%.2f (caindo aos poucos); antes v4: 2,26 -> 1,0 num frame e pés patinando 12 frames" % [_p_scale_d32, _p_scale_d35])
+				_check("arranque Idle->Run sem pulo de scale (alvo 1,0, sem rampa)",
+					_p_scale_f5 > 0.9 and _p_scale_f5 < 1.1 and absf(_p_scale_f20 - 1.0) < 0.1,
+					"speed_scale f5=%.2f f20=%.2f (alvo 1,0; antes v5: rampa 1,0 -> 2,26)" % [_p_scale_f5, _p_scale_f20])
+				_check("parada Run->Idle sem pulo de scale (fica em 1,0)",
+					_p_scale_d32 > 0.9 and _p_scale_d32 < 1.1 and _p_scale_d35 > 0.9 and _p_scale_d35 < 1.1,
+					"speed_scale f32=%.2f f35=%.2f (fica em 1,0; antes v5: rampa 2,26 -> 1,0)" % [_p_scale_d32, _p_scale_d35])
 				_phase = 9
 				_frames = 0
 				_player.global_position = Vector3(38, 0, 0)
@@ -274,23 +372,48 @@ func _process(_delta: float) -> bool:
 				_phase = 10
 				_frames = 0
 		10:
-			# Poste caído 1: centro (-16,0,4.5), rot 1.3. Empurra
-			# perpendicular a ele por 1,5 s: tem que parar na borda
-			# (lado -0,63 m) e NUNCA subir (max_y ~ 0, poste = 0,43 m).
+			# Fase 3 (1.2.0) — OCLUSÃO: jogador a 2 m da parede leste
+			# (x=40) com a câmera para o leste (yaw 90°): a posição
+			# desejada (x≈42,8) está DENTRO da parede — o raycast tem
+			# que encurtar a distância e a câmera NÃO pode passar de x=40.
 			if _frames == 1:
+				for z in _game.zombies:
+					z.global_position = _player.global_position + Vector3(25, 0, 0)
+					z.velocity = Vector3.ZERO
+				_player.global_position = Vector3(38, 0, 0)
+				_player.velocity = Vector3.ZERO
+				var rig_o: Node3D = _game.get_node("CameraRig")
+				rig_o.set_yaw_pitch(PI / 2.0, 18.0)
+			if _frames == 35:
+				var rig_o2: Node3D = _game.get_node("CameraRig")
+				var cam_o: Camera3D = _game.get_node("CameraRig/Camera3D")
+				_check("oclusão encurta a câmera na parede (não atravessa)",
+					rig_o2.current_distance() < 4.0 and rig_o2.current_distance() >= 1.2 and cam_o.global_position.x < 40.0,
+					"dist=%.2f m (sem parede seria 5,00) cam.x=%.2f (parede x=40,0)" % [rig_o2.current_distance(), cam_o.global_position.x])
+				# Poste caído 1: centro (-16,0,4.5), rot 1.3. Empurra
+				# perpendicular a ele por 1,5 s: tem que parar na borda
+				# (lado -0,63 m) e NUNCA subir (max_y ~ 0, poste = 0,43 m).
+				# A direção antiga do teste era a diagonal isométrica
+				# (45°): com a câmera em terceira pessoa ela só se
+				# reproduz com yaw = 45° — sem isso o empurrão iria
+				# para outro lado e o teste mediria outra coisa.
 				_player.global_position = Vector3(-16, 0, 4.5) - _pole_side * 3.0
 				_player.velocity = Vector3.ZERO
+				rig_o2.set_yaw_pitch(PI / 4.0, 18.0)
 				Input.action_press("move_right", 0.49)
 				Input.action_press("move_down", 0.87)
 				_max_pole_y = _player.global_position.y
-			_max_pole_y = maxf(_max_pole_y, _player.global_position.y)
-			if _frames >= 90:
+			if _frames > 35:
+				_max_pole_y = maxf(_max_pole_y, _player.global_position.y)
+			if _frames >= 125:
 				Input.action_release("move_right")
 				Input.action_release("move_down")
 				var side: float = (_player.global_position - Vector3(-16, 0, 4.5)).dot(_pole_side)
 				_check("poste caído bloqueia o jogador (não atravessa nem sobe)",
 					side < -0.5 and _max_pole_y < 0.1,
 					"lado=%.2f (borda -0,63; >0 = cruzou) max_y=%.3f (topo do poste 0,43)" % [side, _max_pole_y])
+				var rig_o3: Node3D = _game.get_node("CameraRig")
+				rig_o3.set_yaw_pitch(0.0, 18.0)
 				_phase = 11
 				_frames = 0
 		11:
@@ -595,7 +718,7 @@ func _process(_delta: float) -> bool:
 				_zw_hp = _zw.health
 				_hud.attack_button.pressed.emit()
 			if _frames == 20:
-				# Golpe aos 0,25 s (frame ~16): 100 -> 66. Segundo golpe
+				# Golpe aos 0,27 s (frame ~17): 100 -> 66. Segundo golpe
 				# imediato não sai (cooldown 0,6 s) e não dá dano.
 				var second: bool = _game.try_attack()
 				_check("golpe acerta o zumbi no alcance (100 -> 66) e o cooldown bloqueia o segundo",
@@ -789,9 +912,372 @@ func _process(_delta: float) -> bool:
 				_check("o ciclo dia/noite congela na tela de morte",
 					_dn.time_hours == _time_before,
 					"hora %.4f -> %.4f em 1,0 s morto" % [_time_before, _dn.time_hours])
+				_phase = 38
+				_frames = 0
+		38:
+			# Fase 3 — pulo: revive o jogador (a fase 37 o matou de
+			# fome) e confere o botao PULAR + os clips de pulo.
+			if _frames == 1:
+				for z in _game.zombies:
+					if is_instance_valid(z):
+						z.global_position = _player.global_position + Vector3(25, 0, 0)
+						z.velocity = Vector3.ZERO
+				_player.dead = false
+				_player.health = 100
+				_player.hunger = 100.0
+				_player.thirst = 100.0
+				_player.global_position = Vector3(0, 0, 0)
+				_player.velocity = Vector3.ZERO
+				_hud.death_screen.visible = false
+				_hud.pause_button.visible = true
+			if _frames >= 10:
+				var jb := _hud.jump_button
+				var jr := jb.get_global_rect()
+				var cr := _hud.collect_button.get_global_rect()
+				var ar := _hud.attack_button.get_global_rect()
+				_check("botão PULAR existe, visível, em português e sem sobrepor COLETAR/ATACAR",
+					jb != null and jb.visible and jb.text == "PULAR" and jr.size.x >= 200.0 and jr.size.y >= 80.0 and jr.position.x > root.size.x * 0.5 and not jr.intersects(cr) and not jr.intersects(ar),
+					"texto='%s' rect=%s (tela %s) coleta=%s ataque=%s" % [jb.text, str(jr), str(root.size), str(cr), str(ar)])
+				_check("clips de pulo carregados (mocap Quaternius UAL CC0 retargetado)",
+					_player.anim_jump_takeoff() == "Jump_Takeoff" and _player.anim_jump_air() == "Jump_Air" and _player.anim_jump_land() == "Jump_Land",
+					"takeoff='%s' ar='%s' land='%s'" % [_player.anim_jump_takeoff(), _player.anim_jump_air(), _player.anim_jump_land()])
+				_phase = 39
+				_frames = 0
+		39:
+			# Pulo parado: sai do chao, pico ~1,05 m, aterrissa no mesmo
+			# lugar; segundo pulo no ar nao sai (sem pulo duplo).
+			if _frames == 1:
+				_player.global_position = Vector3(0, 0, 0)
+				_player.velocity = Vector3.ZERO
+				_jump_y0 = _player.global_position.y
+				_jump_ok = false
+				_jump_double = false
+				_jump_air_anim = ""
+			if _frames == 8:
+				_jump_ok = _game.try_jump()
+			if _frames == 13:
+				_jump_air_anim = _player.current_anim_name()
+				_jump_double = _game.try_jump()
+			if _frames >= 55:
+				var peak := _player.jump_peak_rise()
+				_check("pulo sai do chão e aterrissa (altura ~1,05 m e volta)",
+					_jump_ok and peak > 0.8 and peak < 1.3 and _player.is_on_floor() and absf(_player.global_position.y - _jump_y0) < 0.1,
+					"try_jump=%s pico=%.2f m (esperado 0,8..1,3) no chao=%s y=%.2f (inicio %.2f)" % [str(_jump_ok), peak, str(_player.is_on_floor()), _player.global_position.y, _jump_y0])
+				_check("sem pulo duplo (try_jump no ar devolve false)",
+					not _jump_double,
+					"segundo try_jump no ar=%s" % str(_jump_double))
+				_check("animação de pulo toca no ar (Jump_Takeoff/Jump_Air, mocap real)",
+					_jump_air_anim == "Jump_Takeoff" or _jump_air_anim == "Jump_Air",
+					"anim no ar='%s'" % _jump_air_anim)
+				_phase = 40
+				_frames = 0
+		40:
+			# Vault: janela norte da ruina 1 (x=-29,12, muro em z=-18,5,
+			# peitoril 0,90 m, verga 2,10 m). Jogador a 0,8 m, correndo
+			# para o sul, pula e atravessa para dentro da ruina.
+			if _frames == 1:
+				for z in _game.zombies:
+					if is_instance_valid(z):
+						z.global_position = _player.global_position + Vector3(25, 0, 0)
+						z.velocity = Vector3.ZERO
+				_player.global_position = Vector3(-29.12, 0, -19.3)
+				_player.velocity = Vector3.ZERO
+				_vault_jumped = false
+				_vault_saw = false
+				_vault_before = _player.vault_count()
+				Input.action_press("move_left")
+				Input.action_press("move_down")
+			if not _vault_jumped and _frames >= 8:
+				_game.try_jump()
+				_vault_jumped = true
+			if _player.is_vaulting():
+				_vault_saw = true
+			if _vault_saw and not _player.is_vaulting():
+				Input.action_release("move_left")
+				Input.action_release("move_down")
+				_check("vault atravessa a janela (jogador passa para o outro lado)",
+					_player.global_position.z > -17.5 and _player.is_on_floor() and _player.vault_count() > _vault_before and absf(_player.capsule_height() - 1.7) < 0.01,
+					"z=%.2f (muro em -18,5; dentro > -17,5) no chao=%s vaults=%d capsula=%.2f m" % [_player.global_position.z, str(_player.is_on_floor()), _player.vault_count(), _player.capsule_height()])
+				_phase = 41
+				_frames = 0
+			if _frames >= 240:
+				Input.action_release("move_left")
+				Input.action_release("move_down")
+				_check("vault atravessa a janela (jogador passa para o outro lado)",
+					false,
+					"TIMEOUT 4 s: z=%.2f vaults=%d viu_vault=%s no chao=%s anim='%s'" % [_player.global_position.z, _player.vault_count(), str(_vault_saw), str(_player.is_on_floor()), _player.current_anim_name()])
+				_phase = 41
+				_frames = 0
+		41:
+			# Mantle: pilha de entulho (topo 0,40 m) achada no mapa.
+			# Jogador a 2,5 m ao sul, andando para o norte: sobe em
+			# cima dela em vez de ficar preso.
+			# 1.2.0: com a câmera em terceira pessoa (yaw 0), só
+			# "move_up" anda para o norte — na isométrica era
+			# direita+cima (diagonal). Direção direta ao norte.
+			if _frames == 1:
+				for z in _game.zombies:
+					if is_instance_valid(z):
+						z.global_position = _player.global_position + Vector3(25, 0, 0)
+						z.velocity = Vector3.ZERO
+				var pile := _find_mantle_pile()
+				if pile == Vector3.INF:
+					_check("subir em obstáculo baixo (jogador termina em cima do entulho)",
+						false, "nenhuma pilha 0,40 m achada no mapa")
+					_phase = 42
+					_frames = 0
+				else:
+					_player.global_position = Vector3(pile.x, 0, pile.z + 2.5)
+					_player.velocity = Vector3.ZERO
+					_mantle_saw = false
+					_mantle_y = 0.0
+					_mantle_settle = 0
+					_mantle_before = _player.mantle_count()
+					Input.action_press("move_up")
+			if _player.is_mantling():
+				_mantle_saw = true
+				_mantle_settle = 0
+			elif _mantle_saw:
+				# O mantle termina no meio do passo de física; o
+				# is_on_floor() só assenta 1-2 frames depois. Espera
+				# 5 frames antes de medir o chão (o mantle em si já
+				# aconteceu: mantles=1 e y=0,30 no topo da pilha).
+				_mantle_settle += 1
+				if _mantle_settle >= 5:
+					Input.action_release("move_up")
+					_mantle_y = _player.global_position.y
+					_check("subir em obstáculo baixo (jogador termina em cima do entulho)",
+						_player.mantle_count() > _mantle_before and _player.is_on_floor() and _mantle_y > 0.15 and _mantle_y < 0.45,
+						"mantles=%d y=%.2f (topo 0,40 -> origem 0,30) no chao=%s" % [_player.mantle_count(), _mantle_y, str(_player.is_on_floor())])
+					_phase = 42
+					_frames = 0
+			if _frames >= 240:
+				Input.action_release("move_up")
+				_check("subir em obstáculo baixo (jogador termina em cima do entulho)",
+					false,
+					"TIMEOUT 4 s: pos=%s mantles=%d viu_mantle=%s no chao=%s" % [str(_player.global_position), _player.mantle_count(), str(_mantle_saw), str(_player.is_on_floor())])
+				_phase = 42
+				_frames = 0
+		42:
+			# Poste caido continua bloqueando: empurra perpendicular
+			# por 1,5 s — para na borda, nunca sobe, sem vault/mantle.
+			if _frames == 1:
+				for z in _game.zombies:
+					if is_instance_valid(z):
+						z.global_position = _player.global_position + Vector3(25, 0, 0)
+						z.velocity = Vector3.ZERO
+				_player.global_position = Vector3(-16, 0, 4.5) - _pole_side * 3.0
+				_player.velocity = Vector3.ZERO
+			# 1.2.0: empurrão perpendicular ao poste, na direção
+			# _pole_side (0,9636, 0, 0,2675). Com a câmera em
+			# terceira pessoa (yaw 0), direita(0,96)+cima(0,27) dá
+			# (0,96, 0, 0,27) — na isométrica era direita(0,49)+
+			# baixo(0,87) pela mesma direção (a versão antiga aqui
+			# andava para o lado e passava sem testar o poste).
+				_col_before = _player.vault_count() + _player.mantle_count()
+				_col_max_y = _player.global_position.y
+				Input.action_press("move_right", 0.96)
+				Input.action_press("move_up", 0.27)
+			_col_max_y = maxf(_col_max_y, _player.global_position.y)
+			if _frames >= 90:
+				Input.action_release("move_right")
+				Input.action_release("move_up")
+				var side: float = (_player.global_position - Vector3(-16, 0, 4.5)).dot(_pole_side)
+				_check("poste caído continua bloqueando (sem vault/mantle por cima)",
+					side < -0.5 and _col_max_y < 0.1 and _player.vault_count() + _player.mantle_count() == _col_before,
+					"lado=%.2f (borda -0,63) max_y=%.3f vaults+mantles=%d (antes %d)" % [side, _col_max_y, _player.vault_count() + _player.mantle_count(), _col_before])
+				_phase = 43
+				_frames = 0
+		43:
+			# Carro continua solido: jogador anda para o norte contra
+			# o seda (-6, 0,5) e para na lataria, sem subir nem passar.
+			if _frames == 1:
+				for z in _game.zombies:
+					if is_instance_valid(z):
+						z.global_position = _player.global_position + Vector3(25, 0, 0)
+						z.velocity = Vector3.ZERO
+				_player.global_position = Vector3(-6, 0, 3.5)
+				_player.velocity = Vector3.ZERO
+			# 1.2.0: com a câmera em terceira pessoa (yaw 0), só
+			# "move_up" anda para o norte (na isométrica era
+			# direita+cima, diagonal, e o jogador deslizava pela
+			# lateral do carro em vez de parar na lataria).
+				_col_before = _player.vault_count() + _player.mantle_count()
+				_col_max_y = _player.global_position.y
+				Input.action_press("move_up")
+			_col_max_y = maxf(_col_max_y, _player.global_position.y)
+			if _frames >= 90:
+				Input.action_release("move_up")
+				_check("carro continua sólido (não atravessa nem sobe)",
+					_player.global_position.z > 1.5 and _col_max_y < 0.1 and _player.vault_count() + _player.mantle_count() == _col_before,
+					"z=%.2f (carro em 0,5; atravessar seria z<0,5) max_y=%.3f vaults+mantles=%d (antes %d)" % [_player.global_position.z, _col_max_y, _player.vault_count() + _player.mantle_count(), _col_before])
+				_phase = 44
+				_frames = 0
+		44:
+			# Parede solida continua bloqueando: trecho sem porta nem
+			# janela da ruina 1 (x=-27,5, muro em z=-9,5).
+			if _frames == 1:
+				for z in _game.zombies:
+					if is_instance_valid(z):
+						z.global_position = _player.global_position + Vector3(25, 0, 0)
+						z.velocity = Vector3.ZERO
+				_player.global_position = Vector3(-27.5, 0, -7.0)
+				_player.velocity = Vector3.ZERO
+			# 1.2.0: com a câmera em terceira pessoa (yaw 0), só
+			# "move_up" anda para o norte (na isométrica era
+			# direita+cima, diagonal).
+				_col_before = _player.vault_count() + _player.mantle_count()
+				_col_max_y = _player.global_position.y
+				Input.action_press("move_up")
+			_col_max_y = maxf(_col_max_y, _player.global_position.y)
+			if _frames >= 90:
+				Input.action_release("move_up")
+				_check("parede sólida continua bloqueando (sem vault/mantle)",
+					_player.global_position.z > -9.6 and _col_max_y < 0.1 and _player.vault_count() + _player.mantle_count() == _col_before,
+					"z=%.2f (muro em -9,5; atravessar seria z<-9,5) max_y=%.3f vaults+mantles=%d (antes %d)" % [_player.global_position.z, _col_max_y, _player.vault_count() + _player.mantle_count(), _col_before])
+				_phase = 45
+				_frames = 0
+		45:
+			# --- 1.2.0 (Fase 3): pegada do taco ---
+			# Revive o jogador (fases anteriores podem tê-lo matado)
+			# e equipa o taco; corre 1 s e amostra a direção do
+			# barril ao longo do ciclo do Run. O barril é rígido na
+			# mão e balança com o braço: aponta para baixo (~33°)
+			# na frente do balanço e chega a ~95° (quase horizontal)
+			# atrás, quando o braço está para trás e o taco fica
+			# escondido atrás do corpo — nunca aponta para cima.
+			# Na 1.1.0 ele ficava sempre 84-110° (horizontal/para
+			# cima, flutuando atrás do ombro).
+			if _frames == 1:
+				for z in _game.zombies:
+					if is_instance_valid(z):
+						z.global_position = _player.global_position + Vector3(25, 0, 0)
+						z.velocity = Vector3.ZERO
+				_player.health = 100
+				_player.dead = false
+				_player.hunger = 100.0
+				_player.thirst = 100.0
+				_player.health_changed.emit(100, 100)
+				# O taco quebrou na fase 30 e o kit da fase 36 só
+				# restaurou os flags (sem re-anexar o modelo): força
+				# o re-equip para o _bat_tilt existir de verdade.
+				_player.weapon_equipped = false
+				_player.equip_weapon()
+				_bat_worst_dot = 1.0
+				_bat_best_dot = -1.0
+				Input.action_press("move_up")
+			if _frames >= 5 and _frames <= 60 and _frames % 5 == 0:
+				var d := _bat_barrel_dot()
+				_bat_worst_dot = minf(_bat_worst_dot, d)
+				_bat_best_dot = maxf(_bat_best_dot, d)
+			if _frames >= 65:
+				Input.action_release("move_up")
+				_check("taco segurado certo correndo (barril para baixo na frente, nunca para cima)",
+					_bat_best_dot > 0.64 and _bat_worst_dot > -0.25,
+					"melhor dot=%.2f (min 0,64 = 50° da vertical; 1.1.0: 0,10, sempre horizontal) pior dot=%.2f (min -0,25 = 104°; 1.1.0: -0,34, 110° para cima)" % [_bat_best_dot, _bat_worst_dot])
+				_phase = 46
+				_frames = 0
+		46:
+			# --- 1.2.0 (Fase 3): arco do golpe ---
+			# O golpe é o clip Swing (0,53 s). Amostra a ponta do
+			# barril a cada ~0,13 s: ela tem que varrer um arco de
+			# verdade (extensão > 0,8 m) e passar na frente do
+			# jogador no instante do golpe (0,27 s). Antes o taco
+			# "teleportava" (pivot procedural, sem arco real).
+			if _frames == 1:
+				for z in _game.zombies:
+					if is_instance_valid(z):
+						z.global_position = _player.global_position + Vector3(25, 0, 0)
+						z.velocity = Vector3.ZERO
+				_swing_tips.clear()
+				_game.try_attack()
+			if _frames in [1, 9, 17, 25, 33]:
+				_swing_tips.append(_bat_tip_pos())
+			if _frames >= 35:
+				var ext := 0.0
+				for i in range(_swing_tips.size()):
+					for j in range(i + 1, _swing_tips.size()):
+						ext = maxf(ext, (_swing_tips[i] as Vector3).distance_to(_swing_tips[j] as Vector3))
+				var hit_fwd := 0.0
+				if _swing_tips.size() >= 3:
+					var to_hit: Vector3 = (_swing_tips[2] as Vector3) - _player.global_position
+					to_hit.y = 0.0
+					hit_fwd = to_hit.normalized().dot(_player.facing_dir())
+				_check("golpe varre um arco de verdade (ponta do taco se move)",
+					ext > 0.8,
+					"extensão do arco=%.2f m (min 0,80); amostras=%s" % [ext, str(_swing_tips)])
+				_check("ponta do taco passa na frente no instante do golpe (0,27 s)",
+					hit_fwd > 0.2,
+					"dot com a frente=%.2f (min 0,20) no instante do golpe" % hit_fwd)
+				_phase = 47
+				_frames = 0
+		47:
+			# --- 1.2.0 (Fase 3): avanço (lunge) do zumbi ---
+			# Zumbi a 1,5 m (dentro do alcance 1,6 m): ele ataca e
+			# tem que avançar em direção ao jogador durante a
+			# janela do golpe (0,45 s), sem atravessá-lo (para a
+			# 0,6 m). Antes ele ficava parado ao lado do jogador.
+			if _frames == 1:
+				_zw = _game.zombies[1]
+				_zw.global_position = _player.global_position + Vector3(1.5, 0, 0)
+				_zw.velocity = Vector3.ZERO
+				_lunge_start_dist = _zw.global_position.distance_to(_player.global_position)
+			if _frames >= 30:
+				var d := _zw.global_position.distance_to(_player.global_position)
+				_check("zumbi avança (lunge) ao atacar, sem atravessar o jogador",
+					d < _lunge_start_dist - 0.15 and d >= 0.5,
+					"dist %.2f -> %.2f m em 0,5 s (lunge ~0,35 m; min 0,50 m)" % [_lunge_start_dist, d])
+				_phase = 48
+				_frames = 0
+		48:
+			# --- 1.2.0 (Fase 3): flinch do jogador ---
+			# Dano de zumbi toca o clip Hit (0,33 s). Dano de
+			# fome/sede NÃO toca (não testado aqui — o take_damage
+			# sem flag mantém o comportamento antigo).
+			if _frames == 1:
+				for z in _game.zombies:
+					if is_instance_valid(z):
+						z.global_position = _player.global_position + Vector3(25, 0, 0)
+						z.velocity = Vector3.ZERO
+				_player.health = 100
+				_player.health_changed.emit(100, 100)
+				_hp_before_attack = _player.health
+				_player.take_damage(10, true)
+			if _frames == 3:
+				_check("jogador reage ao dano de zumbi (flinch, clip Hit)",
+					_player.current_anim_name().to_lower().contains("hit") and _player.health == _hp_before_attack - 10,
+					"anim='%s' vida %d -> %d (antes: sem reação, continuava correndo)" % [_player.current_anim_name(), _hp_before_attack, _player.health])
 				_finish()
 				return true
 	return false
+
+## Fase 3 — acha uma pilha de entulho/sucata (caixa de colisao
+## 1,0x0,40x1,0 m) num dos 10 pontos de entulho do mapa, para o teste
+## de mantle. Devolve Vector3.INF se nao achar nenhuma.
+func _find_mantle_pile() -> Vector3:
+	var map: Node = _game.get_node("Map")
+	var spots: Array[Vector2] = [Vector2(-4, 12), Vector2(16, -8), Vector2(-30, -2),
+		Vector2(6, -14), Vector2(30, 6), Vector2(-16, 28), Vector2(12, 34),
+		Vector2(-36, -28), Vector2(36, 24), Vector2(0, -36)]
+	for body in map.get_children():
+		if not (body is StaticBody3D):
+			continue
+		var kids := body.get_children()
+		if kids.size() != 1 or not (kids[0] is CollisionShape3D):
+			continue
+		var sh := (kids[0] as CollisionShape3D).shape
+		if not (sh is BoxShape3D):
+			continue
+		var bs := sh as BoxShape3D
+		if absf(bs.size.y - 0.4) > 0.01 or absf(bs.size.x - bs.size.z) > 0.01:
+			continue
+		if bs.size.x < 0.8 or bs.size.x > 1.3:
+			continue
+		var p := Vector2(body.global_position.x, body.global_position.z)
+		for s in spots:
+			if p.distance_to(s) < 1.2:
+				return Vector3(body.global_position.x, 0.0, body.global_position.z)
+	return Vector3.INF
 
 ## Botão USAR da linha da mochila cujo rótulo contém o nome do item.
 func _find_use_button(item_label: String) -> Button:
@@ -901,7 +1387,9 @@ func _check_player_glb() -> bool:
 		inst.free()
 		return false
 	var bones: int = skel.get_bone_count()
-	var want := {"Idle": 2.0, "Run": 1.067, "Walk": 1.133}
+	# Duracoes no Godot = nº de frames / 30 (o import soma 1 frame ao
+	# fim: Run 29 keys -> 0,9667, nao 0,9333). Ver tools/len_probe.
+	var want := {"Idle": 2.0, "Run": 0.967, "Walk": 1.367, "Swing": 0.567, "Hit": 0.367}
 	var ok := bones == 52
 	for n in want.keys():
 		var a := anim.get_animation(n)
@@ -957,8 +1445,8 @@ func _check_legs_fix() -> bool:
 	var worst_r := -1.0
 	var ok := true
 	for spec in [
-		["res://models/characters/player.glb", "Walk", 1.133],
-		["res://models/characters/player.glb", "Run", 1.067],
+		["res://models/characters/player.glb", "Walk", 1.367],
+		["res://models/characters/player.glb", "Run", 0.967],
 		["res://models/characters/zombie_male.glb", "Walk_Shamble", 2.267],
 		["res://models/characters/zombie_female.glb", "Walk_Shamble", 2.267],
 	]:
@@ -1039,7 +1527,7 @@ func _foot_rel(path: String, clip: String, t: float) -> Array:
 func _check_loop_closure() -> bool:
 	var worst := 0.0
 	for spec in [
-		["res://models/characters/player.glb", "Run", 1.067],
+		["res://models/characters/player.glb", "Run", 0.967],
 		["res://models/characters/zombie_male.glb", "Walk_Shamble", 2.267],
 	]:
 		var f0 := _foot_rel(spec[0], spec[1], 0.0)
@@ -1048,6 +1536,36 @@ func _check_loop_closure() -> bool:
 			worst = maxf(worst, (f1[i] as Vector3).distance_to(f0[i] as Vector3))
 	print("LOOP_CLOSE pior salto de pé=%.4f m (max 0,02)" % worst)
 	return worst < 0.02
+
+## 1.2.0 (Fase 3) — direção do barril do taco no mundo (o GLB tem o
+## barril em +Y, 0,86 m). dot com BAIXO: 1,0 = barril para baixo,
+## 0 = horizontal, <0 = para cima. Na 1.1.0 o barril ficava a
+## 84-110° da vertical (dot 0,10..-0,34) — flutuando atrás do ombro.
+func _bat_barrel_dot() -> float:
+	var tilt: Node3D = _player.get("_bat_tilt")
+	if tilt == null:
+		return -1.0
+	var bat: Node3D = null
+	for c in tilt.get_children():
+		if c is Node3D:
+			bat = c
+	if bat == null:
+		return -1.0
+	var dir: Vector3 = (bat.global_transform.basis.y).normalized()
+	return dir.dot(Vector3.DOWN)
+
+## 1.2.0 (Fase 3) — ponta do barril no mundo (para o arco do golpe).
+func _bat_tip_pos() -> Vector3:
+	var tilt: Node3D = _player.get("_bat_tilt")
+	if tilt == null:
+		return Vector3.ZERO
+	var bat: Node3D = null
+	for c in tilt.get_children():
+		if c is Node3D:
+			bat = c
+	if bat == null:
+		return Vector3.ZERO
+	return bat.global_transform * Vector3(0, 0.86, 0)
 
 func _mesh_tris(path: String) -> int:
 	var packed: PackedScene = load(path)

@@ -64,7 +64,7 @@ script = ExtResource("4")
 
 [node name="Camera3D" type="Camera3D" parent="CameraRig"]
 current = true
-fov = 50.0
+fov = 60.0
 far = 220.0
 
 [node name="ZombieSpawns" type="Node3D" parent="."]
