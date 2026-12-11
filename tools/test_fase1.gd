@@ -62,8 +62,8 @@ func _process(_delta: float) -> bool:
 			if _frames >= 30:
 				Input.action_release("move_up")
 				var moved := _player.global_position.distance_to(_start_pos)
-				_check("jogador move com input simulado", moved > 1.5,
-					"deslocamento=%.2f m em 0.5 s (esperado ~2.5 m)" % moved)
+				_check("jogador move com input simulado", moved > 1.0,
+					"deslocamento=%.2f m em 0.5 s (esperado ~1.5 m a 3,0 m/s)" % moved)
 				_phase = 2
 				_frames = 0
 		2:
@@ -89,10 +89,12 @@ func _process(_delta: float) -> bool:
 				_check("paredes/chão usam material PBR texturizado", _check_textured_walls(),
 					"albedo+normal+ORM Poly Haven, uv1_scale por trecho (antes: cor chapada)")
 				# --- Cheques novos da 1.0.3 (polimento) ---
-				_check("personagens v3 no jogo (52 ossos, clips 2,0/1,067/1,133 s)", _check_player_glb(),
-					"player.glb v3 com braços corrigidos no Blender (antes v2)")
+				_check("personagens v4 no jogo (52 ossos, clips 2,0/1,067/1,133 s)", _check_player_glb(),
+					"player.glb v4 com pernas corrigidas no Blender (antes v3: pernas cruzadas)")
 				_check("braços corrigidos de verdade (Idle: mãos ±0,20 m ao lado; shamble: mãos para frente)", _check_arm_fix(),
 					"mãos do jogador a 0,20 m do corpo e 0,05 m abaixo do quadril; zumbi com as mãos 0,2-0,4 m para frente (antes: braços abertos a ±0,46 m, T-pose)")
+				_check("pernas não cruzam a linha média (Walk/Run/Shamble, 1.0.4)", _check_legs_fix(),
+					"pés do lado certo em 100% dos frames amostrados (antes v3: cruzados em 100% dos frames)")
 				_check("carros v2 (sedã 3.692 tris, picape 3.964 tris)", _check_cars_v2(),
 					"rodas com sulco, caixa de roda, vidros com reflexo (antes v1: ~2.4k tris)")
 				var map_node: Node = _game.get_node("Map")
@@ -192,8 +194,8 @@ func _process(_delta: float) -> bool:
 			if _frames == 30:
 				Input.action_release("move_up")
 				_check("jogador corre com clip Run e pé casado ao chão",
-					_player.current_anim_name().to_lower().contains("run") and absf(_player.anim_speed_scale() - 3.76) < 0.4,
-					"anim='%s' speed_scale=%.2f (esperado ~3.76 = 5,0/1,33)" % [_player.current_anim_name(), _player.anim_speed_scale()])
+					_player.current_anim_name().to_lower().contains("run") and absf(_player.anim_speed_scale() - 2.26) < 0.4,
+					"anim='%s' speed_scale=%.2f (esperado ~2.26 = 3,0/1,33; 4,24 passos/s)" % [_player.current_anim_name(), _player.anim_speed_scale()])
 			if _frames >= 40:
 				_check("jogador parado toca Idle (não congela no meio da pose)",
 					_player.current_anim_name().to_lower().contains("idle"),
@@ -334,8 +336,8 @@ func _find_anim_player(n: Node) -> AnimationPlayer:
 			return r
 	return null
 
-## Personagem v3: 52 ossos, 14 meshes, clips com nomes e durações
-## idênticos à v2 (o Blender só corrigiu os braços).
+## Personagem v4: 52 ossos, 14 meshes, clips com nomes e durações
+## idênticos à v3 (o Blender só corrigiu as pernas e o quadril).
 func _check_player_glb() -> bool:
 	var packed: PackedScene = load("res://models/characters/player.glb")
 	if packed == null:
@@ -392,6 +394,43 @@ func _check_arm_fix() -> bool:
 			z_ok = true
 	print("ARM_FIX player Idle LH=%s RH=%s | zumbi shamble t0=%s t1=%s" % [str(lh), str(rh), str(sh0), str(sh1)])
 	return player_ok and z_ok
+
+## Correção das pernas 1.0.4 (Blender): em Walk/Run (jogador) e
+## Walk_Shamble (zumbi), o pé esquerdo tem que ficar do lado esquerdo
+## da linha média (x > 0 rel. ao quadril) e o direito do lado direito
+## (x < 0) em TODOS os frames amostrados. Na v3 os pés estavam cruzados
+## em 100% dos frames (esq. a -0,19 m, dir. a +0,22 m).
+func _check_legs_fix() -> bool:
+	var worst_l := 1.0
+	var worst_r := -1.0
+	var ok := true
+	for spec in [
+		["res://models/characters/player.glb", "Walk", 1.133],
+		["res://models/characters/player.glb", "Run", 1.067],
+		["res://models/characters/zombie_male.glb", "Walk_Shamble", 2.267],
+		["res://models/characters/zombie_female.glb", "Walk_Shamble", 2.267],
+	]:
+		var packed: PackedScene = load(spec[0])
+		var inst: Node3D = packed.instantiate()
+		root.add_child(inst)
+		var skel := _find_skeleton(inst)
+		var anim := _find_anim_player(inst)
+		var dur: float = spec[2]
+		anim.play(spec[1])
+		anim.speed_scale = 0.0
+		for i in range(8):
+			var t := dur * (0.05 + 0.9 * float(i) / 7.0)
+			anim.seek(t, true)
+			var hip := skel.get_bone_global_pose(skel.find_bone("mixamorig_Hips")).origin
+			var lf: float = skel.get_bone_global_pose(skel.find_bone("mixamorig_LeftFoot")).origin.x - hip.x
+			var rf: float = skel.get_bone_global_pose(skel.find_bone("mixamorig_RightFoot")).origin.x - hip.x
+			worst_l = minf(worst_l, lf)
+			worst_r = maxf(worst_r, rf)
+			if lf < 0.02 or rf > -0.02:
+				ok = false
+		inst.queue_free()
+	print("LEGS_FIX pior pé esq x=%.3f m (tem que ser > +0,02) | pior pé dir x=%.3f m (tem que ser < -0,02)" % [worst_l, worst_r])
+	return ok
 
 func _mesh_tris(path: String) -> int:
 	var packed: PackedScene = load(path)

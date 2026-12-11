@@ -4,23 +4,26 @@ extends CharacterBody3D
 signal health_changed(value: int, max_value: int)
 signal died
 
-const SPEED := 5.0
+const SPEED := 3.0
 const GRAVITY := 22.0
 
 ## --- Animação (medido no Blender 5.3, GLB player.glb, rig 52 ossos, mocap CMU) ---
-## Run:  passo ~0,71 m, ciclo 1,07 s (2 passos) -> velocidade natural ~1,33 m/s
+## Run:  passo ~0,69 m, ciclo 1,07 s (2 passos) -> velocidade natural ~1,33 m/s
 ##      (velocidade do pé na fase de apoio: média ~1,05, máx ~1,46 m/s)
-## Walk: passo ~0,65 m, ciclo 1,13 s -> velocidade natural ~1,15 m/s
-## O jogo move o jogador a 5,0 m/s, bem acima da velocidade natural dos
-## clips. Sem speed_scale o pé desliza no chão (defeito visto no vídeo
-## 1.0.2). O scale abaixo casa a velocidade do pé com a do corpo.
-## Idle: 2,0 s, pés parados.
+## Walk: passo ~0,62 m, ciclo 1,13 s -> velocidade natural ~1,15 m/s
+## 1.0.4: SPEED 5,0 -> 3,0. A 5,0 m/s o Run precisava de scale 3,76, que
+## dava 7,05 passos/s (máx. humano ~4,5) — cadência ilegível, a marcha
+## piscava 7x por segundo. A 3,0 m/s o scale é 2,26 e a cadência é
+## 4,24 passos/s, com o pé casado ao chão (3,0 m/s = pé 1,33 x 2,26).
+## O zumbi continua a 2,2 m/s (mais lento que o jogador) e a detecção
+## 8 m / desistência 12 m não muda.
+## Idle: 2,0 s, pés parados (pose em pé de verdade desde a 1.0.4).
 ## ATENÇÃO: os clips chegam do import com loop_mode = NONE (o Godot só
 ## marca loop por sufixo no nome). Sem corrigir, o clip toca 1x e congela
 ## na pose final enquanto o jogador continua andando. O _ready() abaixo
 ## força LOOP_LINEAR nos clips de locomoção/idle em tempo de execução.
 const RUN_NATURAL_SPEED := 1.33
-const RUN_SPEED_SCALE := SPEED / RUN_NATURAL_SPEED # ~3,76
+const RUN_SPEED_SCALE := SPEED / RUN_NATURAL_SPEED # ~2,26 (1.0.4; era 3,76)
 const ANIM_BLEND := 0.18
 
 var max_health := 100
@@ -81,7 +84,7 @@ func _physics_process(delta: float) -> void:
 	if dir.length() > 0.1:
 		var target_yaw := atan2(-dir.x, -dir.z)
 		_visual.rotation.y = lerp_angle(_visual.rotation.y, target_yaw, 12.0 * delta)
-		# A 5,0 m/s o clip certo é Run com o pé casado ao chão.
+		# A 3,0 m/s o clip certo é Run com o pé casado ao chão.
 		# Fallback: Walk com o mesmo scale (nunca Walk a 1,0x, que desliza).
 		if _anim_run != "":
 			_set_anim(_anim_run, RUN_SPEED_SCALE)
