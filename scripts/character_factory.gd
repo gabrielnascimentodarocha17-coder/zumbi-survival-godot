@@ -83,3 +83,13 @@ static func find_anim_player(node: Node) -> AnimationPlayer:
 		if found != null:
 			return found
 	return null
+
+## Procura o Skeleton3D do modelo (para o BoneAttachment3D do taco).
+static func find_skeleton(node: Node) -> Skeleton3D:
+	for child in node.get_children():
+		if child is Skeleton3D:
+			return child
+		var found := find_skeleton(child)
+		if found != null:
+			return found
+	return null

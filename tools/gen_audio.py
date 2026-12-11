@@ -2,6 +2,9 @@
 - audio/click.wav: clique curto de UI (transiente + seno que decai), 44.1kHz mono 16-bit
 - audio/ambient.wav: drone ambiente sombrio em loop (2 senos graves + vento filtrado),
   8 s, 44.1kHz mono 16-bit. O loop e' feito no Godot (AudioStreamWAV loop forward).
+- audio/pickup.wav: NAO e' gerado aqui. E' o "Coin01" CC0 do OpenGameArt
+  (pack "Level up, power up, Coin get"), cortado/normalizado por
+  tools/make_pickup_assets.py. Rodar este script NAO toca no pickup.wav.
 Rodar: python3 tools/gen_audio.py
 """
 import math

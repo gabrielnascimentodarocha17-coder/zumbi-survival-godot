@@ -629,6 +629,33 @@ const _GROUND_FENCES := [
 ## Manchas de mato morto: metade do capim cresce perto delas.
 const _GROUND_GRASS_PATCHES := [Vector2(-32, 8), Vector2(14, 30), Vector2(34, -28)]
 
+## true se o ponto é livre para um item coletável: fora de ruínas,
+## carros, árvores, postes, entulho, cercas, spawns de zumbi e do
+## limite do mapa, e a 1,5 m de qualquer sucata/pneu com colisão.
+## DIFERENTE de _prop_blocked: as RUAS são permitidas — a rua é
+## transitável e o item fica bem visível sobre o asfalto.
+func is_free_for_item(p: Vector2) -> bool:
+	if absf(p.x) > 38.0 or absf(p.y) > 38.0:
+		return false
+	for r in _GROUND_RUINS:
+		if p.x >= r.x and p.x <= r.z and p.y >= r.y and p.y <= r.w:
+			return false
+	for zone in _GROUND_CARS + _GROUND_TREES + _GROUND_POLES + _GROUND_RUBBLE + _GROUND_SPAWNS:
+		if p.distance_to(zone[0]) < zone[1]:
+			return false
+	for f in _GROUND_FENCES:
+		var a: Vector2 = f[0]
+		var b: Vector2 = f[0] + f[1] * f[2]
+		if _point_segment_dist(p, a, b) < 1.5:
+			return false
+	for t in _scraps:
+		if Vector2(t.origin.x, t.origin.z).distance_to(p) < 1.5:
+			return false
+	for t in _tires:
+		if Vector2(t.origin.x, t.origin.z).distance_to(p) < 1.5:
+			return false
+	return true
+
 ## true se o ponto cai numa zona de exclusão (rua, ruína, carro,
 ## árvore, poste, entulho, cerca, spawn) ou fora do limite ±38 m.
 func _prop_blocked(p: Vector2) -> bool:
